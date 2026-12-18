@@ -728,8 +728,8 @@ export class InquilinoDetailComponent implements OnDestroy {
     this.modalAnularAbierto.set(true);
   }
 
-  cerrarModalAnular(): void {
-    if (this.anulando()) return;
+  cerrarModalAnular(forzar = false): void {
+    if (!forzar && this.anulando()) return;
     this.modalAnularAbierto.set(false);
     this.pagoAAnular.set(null);
   }
@@ -753,7 +753,7 @@ export class InquilinoDetailComponent implements OnDestroy {
     this.errorAnulacion.set(null);
     try {
       await this.pagosSvc.anularPago(pago.id, motivo);
-      this.cerrarModalAnular();
+      this.cerrarModalAnular(true);
       const d = this.detalle();
       const puestoId = d?.arriendo_vigente?.puesto.id ?? d?.almacenes_vigentes?.[0]?.id ?? null;
       await Promise.all([this.cargarHistorial(id), this.cargarDeudas(puestoId)]);

@@ -1183,8 +1183,8 @@ export class SocioDetailComponent implements OnDestroy {
     this.modalAnularAbierto.set(true);
   }
 
-  cerrarModalAnular(): void {
-    if (this.anulando()) return;
+  cerrarModalAnular(forzar = false): void {
+    if (!forzar && this.anulando()) return;
     this.modalAnularAbierto.set(false);
     this.pagoAAnular.set(null);
   }
@@ -1208,8 +1208,8 @@ export class SocioDetailComponent implements OnDestroy {
     this.errorAnulacion.set(null);
     try {
       await this.pagosSvc.anularPago(pago.id, motivo);
-      this.cerrarModalAnular();
-      await this.cargarHistorial(id);
+      this.cerrarModalAnular(true);
+      await Promise.all([this.cargarHistorial(id), this.cargarDeudas(id)]);
     } catch (e: unknown) {
       this.errorAnulacion.set(e instanceof Error ? e.message : 'Error al anular el pago');
     } finally {

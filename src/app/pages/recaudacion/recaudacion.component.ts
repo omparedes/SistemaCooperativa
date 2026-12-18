@@ -1,11 +1,12 @@
 import { Component, computed, inject, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
 import { RecaudacionService } from './recaudacion.service';
 import { AbonoLog, ResultadoRecaudacion, SocioTarjeta } from './recaudacion.model';
+import { hoyLimaISO } from '../../shared/utils/fecha-lima.util';
 
 type Tab = 'registro' | 'gestion' | 'historial';
 
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return hoyLimaISO();
 }
 function formatSoles(n: number): string {
   return `S/ ${Number(n ?? 0).toFixed(2)}`;
@@ -68,6 +69,7 @@ function formatFecha(s: string): string {
                               focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20
                               dark:border-gray-600 dark:bg-gray-800 dark:text-white"
                        [value]="fechaRecaudacion()"
+                       [max]="hoyMax"
                        (input)="setFechaRecaudacion($event)"/>
               </div>
               <div>
@@ -437,6 +439,7 @@ export class RecaudacionComponent implements OnInit {
   readonly cargando          = signal(true);
   readonly sociosActivos     = signal<SocioTarjeta[]>([]);
   readonly fechaRecaudacion  = signal(todayIso());
+  readonly hoyMax            = todayIso();
   readonly montoRapido       = signal(0);
   readonly abonos            = signal<Record<number, number>>({});
   readonly guardando         = signal(false);

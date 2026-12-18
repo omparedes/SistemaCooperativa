@@ -1,6 +1,7 @@
 import { afterNextRender, Component, computed, ElementRef, inject, OnInit, signal, viewChild, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { PagosService } from '../../core/services/pagos.service';
+import { CapacidadesSistemaService } from '../../core/services/capacidades-sistema.service';
 import { PdfGeneratorService, ReciboDatos, FormatoImpresion } from '../../core/services/pdf-generator.service';
 import { mensajeAmigable } from '../../shared/utils/errores';
 import {
@@ -166,6 +167,11 @@ function formatSoles(n: number): string {
                         <p class="text-xs text-emerald-500 dark:text-emerald-400">Saldo a favor</p>
                         <p class="text-base font-bold text-emerald-600 dark:text-emerald-300">{{ formatSoles(saldoAFavor()) }}</p>
                       </div>
+                    } @else if (tieneSaldoEnRevision()) {
+                      <div>
+                        <p class="text-xs text-amber-600 dark:text-amber-400">Saldo en revisión</p>
+                        <p class="text-base font-bold text-amber-700 dark:text-amber-300">{{ formatSoles(saldoAFavor()) }}</p>
+                      </div>
                     }
                     <div>
                       <p class="text-xs text-gray-400 dark:text-gray-500">Deuda total</p>
@@ -173,6 +179,27 @@ function formatSoles(n: number): string {
                     </div>
                   </div>
                 </div>
+                @if (tieneSaldoEnRevision()) {
+                  <div class="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-900/30 dark:text-amber-200">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p class="font-semibold">Saldo en revisión ({{ formatSoles(saldoAFavor()) }})</p>
+                        @if (permitirCobroExactoSaldoNegativo()) {
+                          <p class="mt-0.5">Cobro exacto habilitado: puede cobrar el monto exacto aplicado a deudas sin usar ni compensar saldo a favor.</p>
+                        } @else if (capSvc.ajustesSaldoHabilitado()) {
+                          <p class="mt-0.5">El cobro está bloqueado temporalmente hasta regularizar el saldo en Cuenta Corriente.</p>
+                        } @else {
+                          <p class="mt-0.5">El cobro está bloqueado temporalmente hasta revisión administrativa del saldo.</p>
+                        }
+                      </div>
+                      <a
+                        [routerLink]="['/cuenta-corriente', seleccionado()!.tipo, seleccionado()!.persona_id]"
+                        class="shrink-0 rounded-md bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-amber-700">
+                        Ver Cuenta Corriente →
+                      </a>
+                    </div>
+                  </div>
+                }
                 <div class="flex flex-wrap gap-2">
                   @for (d of deudas(); track d.monto_id) {
                     <span class="rounded-full border border-red-200 bg-red-50 px-3 py-1 text-xs font-medium text-red-600 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-400">
@@ -190,13 +217,14 @@ function formatSoles(n: number): string {
           @if (seleccionado() && deudas().length > 0 && !cargandoDeudas()) {
             <button
               (click)="pagarTodo()"
-              class="rounded-lg bg-green-600 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-green-700">
+              [disabled]="bloqueadoPorSaldoEnRevision()"
+              class="rounded-lg bg-green-600 px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed">
               💵 Pagar Todo ({{ formatSoles(totalDeuda()) }})
             </button>
           }
           <button
             (click)="irPaso2()"
-            [disabled]="!seleccionado() || deudas().length === 0 || cargandoDeudas()"
+            [disabled]="!seleccionado() || deudas().length === 0 || cargandoDeudas() || bloqueadoPorSaldoEnRevision()"
             class="rounded-lg bg-brand-500 px-6 py-2.5 text-sm font-medium text-white transition hover:bg-brand-600 disabled:opacity-40 disabled:cursor-not-allowed">
             Monto parcial →
           </button>
@@ -218,7 +246,7 @@ function formatSoles(n: number): string {
             <p class="text-sm font-bold text-red-500">Debe: {{ formatSoles(totalDeuda()) }}</p>
           </div>
 
-          <!-- Banner: Saldo a Favor disponible -->
+          <!-- Banner: Saldo a Favor disponible o Saldo en revisión -->
           @if (saldoAFavor() > 0) {
             <div class="mb-4 flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 dark:border-emerald-800/50 dark:bg-emerald-900/20">
               <svg class="h-5 w-5 shrink-0 text-emerald-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
@@ -235,6 +263,32 @@ function formatSoles(n: number): string {
                 </div>
               }
             </div>
+          } @else if (tieneSaldoEnRevision()) {
+            <div class="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 dark:border-amber-700/60 dark:bg-amber-900/30">
+              <div class="flex-1">
+                <p class="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                  Saldo en revisión: {{ formatSoles(saldoAFavor()) }}
+                </p>
+                @if (permitirCobroExactoSaldoNegativo()) {
+                  <p class="mt-0.5 text-xs text-amber-800 dark:text-amber-200">
+                    Modo cobro exacto controlado: el importe recibido debe igualar al total aplicado a deudas (sin usar saldo a favor ni generar excedente).
+                  </p>
+                } @else if (capSvc.ajustesSaldoHabilitado()) {
+                  <p class="mt-0.5 text-xs text-red-700 dark:text-red-300">
+                    Cobro bloqueado mientras exista saldo negativo sin regularizar. Ajuste el saldo desde Cuenta Corriente.
+                  </p>
+                } @else {
+                  <p class="mt-0.5 text-xs text-red-700 dark:text-red-300">
+                    Cobro bloqueado mientras exista saldo negativo en revisión. Derive el caso a revisión administrativa.
+                  </p>
+                }
+              </div>
+              <a
+                [routerLink]="['/cuenta-corriente', seleccionado()!.tipo, seleccionado()!.persona_id]"
+                class="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700">
+                Cuenta Corriente →
+              </a>
+            </div>
           }
 
           <h3 class="mb-4 text-base font-semibold text-gray-800 dark:text-white">Monto recibido y método de pago</h3>
@@ -244,14 +298,14 @@ function formatSoles(n: number): string {
             <div>
               <label class="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">
                 Monto recibido
-                @if (saldoAFavor() === 0) { <span class="text-red-500">*</span> }
-                @if (saldoAFavor() > 0) { <span class="ml-1 text-xs font-normal text-emerald-500">(puede ser 0 si el saldo cubre la deuda)</span> }
+                @if (creditoDisponible() === 0) { <span class="text-red-500">*</span> }
+                @if (creditoDisponible() > 0) { <span class="ml-1 text-xs font-normal text-emerald-500">(puede ser 0 si el saldo cubre la deuda)</span> }
               </label>
               <div class="relative">
                 <span class="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-medium text-gray-500">S/</span>
                 <input
                   type="number"
-                  [attr.min]="saldoAFavor() > 0 ? '0' : '0.01'"
+                  [attr.min]="creditoDisponible() > 0 ? '0' : '0.01'"
                   step="0.01"
                   placeholder="0.00"
                   class="h-11 w-full rounded-lg border border-gray-300 bg-gray-50 pl-8 pr-4 text-sm text-gray-800 outline-none transition focus:border-brand-500 focus:ring-2 focus:ring-brand-500/20 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
@@ -259,9 +313,9 @@ function formatSoles(n: number): string {
                   (input)="onMontoInput($event)"
                 />
               </div>
-              @if (!puedeContinuarPaso2() && (montoRecibido() + saldoAFavor()) > 0) {
+              @if (mensajeValidacionPaso2()) {
                 <p class="mt-1.5 text-xs text-amber-600 dark:text-amber-400">
-                  El monto recibido más el saldo a favor ({{ formatSoles(montoRecibido() + saldoAFavor()) }}) debe cubrir al menos una deuda.
+                  {{ mensajeValidacionPaso2() }}
                 </p>
               }
             </div>
@@ -270,9 +324,9 @@ function formatSoles(n: number): string {
             <div>
               <label class="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">Método de pago</label>
               <div class="flex gap-2 h-11">
-                @for (m of metodos; track m) {
+                  @for (m of metodos; track m) {
                   <button
-                    (click)="metodoPago.set(m)"
+                    (click)="seleccionarMetodoPago(m)"
                     class="flex-1 rounded-lg border text-sm font-medium transition"
                     [class]="metodoPago() === m
                       ? 'border-brand-500 bg-brand-500 text-white'
@@ -317,7 +371,7 @@ function formatSoles(n: number): string {
           </div>
 
           <!-- Tabla de distribución — reactiva -->
-          @if (montoRecibido() > 0 || saldoAFavor() > 0) {
+          @if (montoRecibido() > 0 || creditoDisponible() > 0) {
             <div class="mt-6">
 
               <!-- Selector de modo de asignación -->
@@ -666,6 +720,7 @@ function formatSoles(n: number): string {
 })
 export class PagoWizardComponent implements OnInit {
   private readonly pagosService = inject(PagosService);
+  readonly capSvc = inject(CapacidadesSistemaService);
   private readonly pdfService = inject(PdfGeneratorService);
   private readonly route = inject(ActivatedRoute);
 
@@ -680,6 +735,8 @@ export class PagoWizardComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    void this.capSvc.cargar();
+    void this.cargarParametrosCaja();
     const params = this.route.snapshot.queryParamMap;
     const q = params.get('q');
     const tipo = params.get('tipo');
@@ -699,6 +756,11 @@ export class PagoWizardComponent implements OnInit {
         }
       });
     }
+  }
+
+  private async cargarParametrosCaja(): Promise<void> {
+    const flag = await this.pagosService.obtenerFlagCobroExactoSaldoNegativo();
+    this.permitirCobroExactoSaldoNegativo.set(flag);
   }
 
   readonly metodos: MetodoPago[] = ['Efectivo', 'Transferencia'];
@@ -722,6 +784,15 @@ export class PagoWizardComponent implements OnInit {
   readonly errorDeudas = signal<string | null>(null);
   readonly deudas = signal<DeudaItem[]>([]);
   readonly saldoAFavor = signal<number>(0);
+  readonly permitirCobroExactoSaldoNegativo = signal<boolean>(false);
+
+  readonly tieneSaldoEnRevision = computed(() => this.saldoAFavor() < -0.005);
+  readonly creditoDisponible = computed(() =>
+    Math.max(0, Math.round(this.saldoAFavor() * 100) / 100),
+  );
+  readonly bloqueadoPorSaldoEnRevision = computed(
+    () => this.tieneSaldoEnRevision() && !this.permitirCobroExactoSaldoNegativo(),
+  );
 
   readonly totalDeuda = computed(() =>
     Math.round(this.deudas().reduce((s, d) => s + d.saldo_pendiente, 0) * 100) / 100,
@@ -737,11 +808,12 @@ export class PagoWizardComponent implements OnInit {
   readonly distribucionManualMap = signal<Map<number, number>>(new Map());
 
   readonly distribucionFifo = computed<LineaFifo[]>(() => {
-    let restante = Math.round((this.montoRecibido() + this.saldoAFavor()) * 100) / 100;
+    let restante = Math.round((this.montoRecibido() + this.creditoDisponible()) * 100) / 100;
     return this.deudas().map(d => {
       if (restante <= 0) {
         return {
           monto_id: d.monto_id,
+          puesto_id: d.puesto_id ?? null,
           concepto: d.concepto,
           codigo_puesto: d.codigo_puesto,
           periodo_label: formatPeriodo(d.periodo_anio, d.periodo_mes),
@@ -754,6 +826,7 @@ export class PagoWizardComponent implements OnInit {
       restante = Math.round((restante - aplicar) * 100) / 100;
       return {
         monto_id: d.monto_id,
+        puesto_id: d.puesto_id ?? null,
         concepto: d.concepto,
         codigo_puesto: d.codigo_puesto,
         periodo_label: formatPeriodo(d.periodo_anio, d.periodo_mes),
@@ -773,6 +846,7 @@ export class PagoWizardComponent implements OnInit {
       const monto_aplicado = map.get(d.monto_id) ?? 0;
       return {
         monto_id: d.monto_id,
+        puesto_id: d.puesto_id ?? null,
         concepto: d.concepto,
         codigo_puesto: d.codigo_puesto,
         periodo_label: formatPeriodo(d.periodo_anio, d.periodo_mes),
@@ -788,7 +862,7 @@ export class PagoWizardComponent implements OnInit {
     const totalManual = Math.round(
       this.distribucionFinal().reduce((s, l) => s + l.monto_aplicado, 0) * 100,
     ) / 100;
-    const disponible = Math.round((this.montoRecibido() + this.saldoAFavor()) * 100) / 100;
+    const disponible = Math.round((this.montoRecibido() + this.creditoDisponible()) * 100) / 100;
     if (totalManual > disponible) {
       const diff = Math.round((totalManual - disponible) * 100) / 100;
       return `El total asignado (${formatSoles(totalManual)}) supera el disponible (${formatSoles(disponible)}) en ${formatSoles(diff)}.`;
@@ -803,16 +877,50 @@ export class PagoWizardComponent implements OnInit {
   );
 
   readonly saldoRestante = computed(() =>
-    Math.round((this.montoRecibido() + this.saldoAFavor() - this.totalAplicado()) * 100) / 100,
+    Math.max(
+      0,
+      Math.round((this.montoRecibido() + this.creditoDisponible() - this.totalAplicado()) * 100) / 100,
+    ),
   );
 
   readonly saldoUtilizado = computed(() => {
     const util = Math.round((this.totalAplicado() - this.montoRecibido()) * 100) / 100;
-    return Math.max(0, Math.min(util, this.saldoAFavor()));
+    return Math.max(0, Math.min(util, this.creditoDisponible()));
+  });
+
+  readonly mensajeValidacionPaso2 = computed<string | null>(() => {
+    if (this.bloqueadoPorSaldoEnRevision()) {
+      return 'El pagador tiene saldo negativo en revisión y el cobro exacto controlado está deshabilitado.';
+    }
+    if (this.tieneSaldoEnRevision()) {
+      if (this.montoRecibido() <= 0) {
+        return 'Para cuentas con saldo en revisión debe ingresar un monto mayor a S/ 0.00.';
+      }
+      if (this.totalAplicado() <= 0 || Math.abs(this.totalAplicado() - this.montoRecibido()) >= 0.005) {
+        return 'En cuentas con saldo en revisión, el importe recibido debe coincidir exactamente con el total aplicado a deudas (sin excedente).';
+      }
+      return null;
+    }
+    const disponible = Math.round((this.montoRecibido() + this.creditoDisponible()) * 100) / 100;
+    if (disponible > 0 && this.totalAplicado() <= 0) {
+      return `El monto recibido más el saldo a favor (${formatSoles(disponible)}) debe cubrir al menos una deuda.`;
+    }
+    return null;
   });
 
   readonly puedeContinuarPaso2 = computed(() => {
-    const montoDisponible = Math.round((this.montoRecibido() + this.saldoAFavor()) * 100) / 100;
+    if (this.bloqueadoPorSaldoEnRevision()) return false;
+    const montoDisponible = Math.round((this.montoRecibido() + this.creditoDisponible()) * 100) / 100;
+    if (this.tieneSaldoEnRevision()) {
+      return (
+        this.montoRecibido() > 0 &&
+        this.totalAplicado() > 0 &&
+        Math.abs(this.totalAplicado() - this.montoRecibido()) < 0.005 &&
+        this.saldoUtilizado() === 0 &&
+        this.errorManual() === null &&
+        (this.metodoPago() === 'Efectivo' || this.comprobante().trim().length > 0)
+      );
+    }
     return (
       montoDisponible > 0 &&
       this.montoRecibido() >= 0 &&
@@ -826,16 +934,29 @@ export class PagoWizardComponent implements OnInit {
   readonly guardando = signal(false);
   readonly errorGuardado = signal<string | null>(null);
   readonly codigoTransaccion = signal<string | null>(null);
+  readonly fechaPagoPersistida = signal<Date | null>(null);
+  readonly reciboConfirmadoSnapshot = signal<ReciboDatos | null>(null);
+  readonly idempotencyKey = signal<string | null>(null);
   readonly generandoPdf = signal(false);
   readonly formatoGenerando = signal<FormatoImpresion | null>(null);
   readonly errorPdf = signal<string | null>(null);
+
+  private nuevoIdempotencyKey(): string {
+    return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`;
+  }
+
+  private invalidarIntentoPago(): void {
+    this.idempotencyKey.set(this.nuevoIdempotencyKey());
+  }
 
   // --- Helpers de distribución manual ---
   getMontoManual(montoId: number): number {
     return this.distribucionManualMap().get(montoId) ?? 0;
   }
 
-  setMontoManual(montoId: number, valor: any): void {
+  setMontoManual(montoId: number, valor: unknown): void {
     let v: number;
     if (valor instanceof Event) {
       v = parseFloat((valor.target as HTMLInputElement).value);
@@ -849,6 +970,7 @@ export class PagoWizardComponent implements OnInit {
     const newMap = new Map(this.distribucionManualMap());
     newMap.set(montoId, v);
     this.distribucionManualMap.set(newMap);
+    this.invalidarIntentoPago();
   }
 
   cambiarModoDistribucion(modo: 'automatico' | 'manual'): void {
@@ -860,6 +982,12 @@ export class PagoWizardComponent implements OnInit {
       this.distribucionManualMap.set(new Map());
     }
     this.modoDistribucion.set(modo);
+    this.invalidarIntentoPago();
+  }
+
+  seleccionarMetodoPago(metodo: MetodoPago): void {
+    this.metodoPago.set(metodo);
+    this.invalidarIntentoPago();
   }
 
   // --- Handlers ---
@@ -870,14 +998,17 @@ export class PagoWizardComponent implements OnInit {
   onMontoInput(ev: Event): void {
     const val = parseFloat((ev.target as HTMLInputElement).value);
     this.montoRecibido.set(isNaN(val) || val < 0 ? 0 : val);
+    this.invalidarIntentoPago();
   }
 
   onComprobanteInput(ev: Event): void {
     this.comprobante.set((ev.target as HTMLInputElement).value);
+    this.invalidarIntentoPago();
   }
 
   onObservacionInput(ev: Event): void {
     this.observacionPago.set((ev.target as HTMLTextAreaElement).value);
+    this.invalidarIntentoPago();
   }
 
   async buscar(): Promise<void> {
@@ -904,13 +1035,17 @@ export class PagoWizardComponent implements OnInit {
     this.saldoAFavor.set(0);
     this.errorDeudas.set(null);
     this.cargandoDeudas.set(true);
+    this.fechaPagoPersistida.set(null);
+    this.invalidarIntentoPago();
     try {
-      const [items, saldo] = await Promise.all([
+      const [items, saldo, flag] = await Promise.all([
         this.pagosService.cargarDeudasPuesto(r.puesto_id, r.persona_id, r.tipo),
         this.pagosService.obtenerSaldoAFavor(r.persona_id, r.tipo),
+        this.pagosService.obtenerFlagCobroExactoSaldoNegativo(),
       ]);
       this.deudas.set(items);
       this.saldoAFavor.set(saldo);
+      this.permitirCobroExactoSaldoNegativo.set(flag);
     } catch (e: unknown) {
       this.errorDeudas.set(mensajeAmigable(e, 'No se pudieron cargar las deudas. Revise la conexión e intente otra vez.'));
     } finally {
@@ -923,28 +1058,30 @@ export class PagoWizardComponent implements OnInit {
   }
 
   irPaso2(): void {
-    if (!this.seleccionado() || this.deudas().length === 0) return;
+    if (!this.seleccionado() || this.deudas().length === 0 || this.bloqueadoPorSaldoEnRevision()) return;
     this.montoRecibido.set(0);
     this.comprobante.set('');
     this.observacionPago.set('');
     this.modoDistribucion.set('automatico');
     this.distribucionManualMap.set(new Map());
+    this.invalidarIntentoPago();
     this.paso.set(2);
   }
 
   /**
    * Reducción de clics: precarga el monto con el total adeudado (usando el saldo
-   * a favor si lo hay) y salta directo a la confirmación con distribución FIFO.
+   * a favor positivo si lo hay) y salta directo a la confirmación con distribución FIFO.
    */
   pagarTodo(): void {
-    if (!this.seleccionado() || this.deudas().length === 0) return;
+    if (!this.seleccionado() || this.deudas().length === 0 || this.bloqueadoPorSaldoEnRevision()) return;
     this.comprobante.set('');
     this.observacionPago.set('');
     this.modoDistribucion.set('automatico');
     this.distribucionManualMap.set(new Map());
     this.metodoPago.set('Efectivo');
-    const faltante = Math.round((this.totalDeuda() - this.saldoAFavor()) * 100) / 100;
+    const faltante = Math.round((this.totalDeuda() - this.creditoDisponible()) * 100) / 100;
     this.montoRecibido.set(Math.max(faltante, 0));
+    this.invalidarIntentoPago();
     this.paso.set(2);
   }
 
@@ -952,6 +1089,11 @@ export class PagoWizardComponent implements OnInit {
     if (!this.puedeContinuarPaso2()) return;
     this.errorGuardado.set(null);
     this.codigoTransaccion.set(null);
+    this.fechaPagoPersistida.set(null);
+    this.reciboConfirmadoSnapshot.set(null);
+    if (!this.idempotencyKey()) {
+      this.invalidarIntentoPago();
+    }
     this.paso.set(3);
   }
 
@@ -966,7 +1108,10 @@ export class PagoWizardComponent implements OnInit {
   async confirmarPago(): Promise<void> {
     if (this.guardando() || this.codigoTransaccion()) return;
     const sel = this.seleccionado();
-    if (!sel || this.totalAplicado() <= 0) return;
+    if (!sel || !this.puedeContinuarPaso2() || this.totalAplicado() <= 0) return;
+
+    const key = this.idempotencyKey() ?? this.nuevoIdempotencyKey();
+    this.idempotencyKey.set(key);
 
     this.guardando.set(true);
     this.errorGuardado.set(null);
@@ -979,8 +1124,39 @@ export class PagoWizardComponent implements OnInit {
         metodo_pago: this.metodoPago(),
         comprobante: this.comprobante(),
         observacion: this.observacionPago(),
+        idempotency_key: key,
+        expected_saldo: this.saldoAFavor(),
       });
       this.codigoTransaccion.set(resultado.codigo_transaccion);
+      const fechaEfectiva = resultado.fecha_pago ? new Date(resultado.fecha_pago) : new Date();
+      this.fechaPagoPersistida.set(fechaEfectiva);
+      this.reciboConfirmadoSnapshot.set({
+        codigo_transaccion: resultado.codigo_transaccion,
+        fecha_pago: fechaEfectiva,
+        cajero: 'Sistema de Recaudación',
+        nombre_pagador: sel.nombre_completo,
+        tipo_pagador: sel.tipo === 'socio' ? 'Socio titular' : 'Inquilino',
+        dni_pagador: sel.dni,
+        codigo_puesto: sel.codigo_puesto,
+        metodo_pago: this.metodoPago(),
+        comprobante: this.comprobante() || null,
+        observacion: this.observacionPago() || null,
+        detalle: this.distribucionFinal()
+          .filter(l => l.monto_aplicado > 0)
+          .map(l => ({
+            concepto: l.codigo_puesto && l.codigo_puesto !== sel.codigo_puesto
+              ? `${l.concepto} · ${l.codigo_puesto}`
+              : l.concepto,
+            periodo: l.periodo_label,
+            saldo_original: l.saldo_pendiente,
+            aplicado: l.monto_aplicado,
+            cubierto_completo: l.cubierto_completo,
+          })),
+        total_pagado: this.totalAplicado(),
+        saldo_a_favor: this.saldoRestante(),
+        monto_recibido: this.montoRecibido(),
+        saldo_utilizado: this.saldoUtilizado(),
+      });
     } catch (e: unknown) {
       this.errorGuardado.set(mensajeAmigable(e, 'No se pudo registrar el pago. Verifique los datos e intente nuevamente.'));
     } finally {
@@ -989,37 +1165,8 @@ export class PagoWizardComponent implements OnInit {
   }
 
   async imprimirRecibo(formato: FormatoImpresion = 'TICKET_80MM'): Promise<void> {
-    const sel = this.seleccionado();
-    const codigo = this.codigoTransaccion();
-    if (!sel || !codigo) return;
-
-    const datos: ReciboDatos = {
-      codigo_transaccion: codigo,
-      fecha_pago: new Date(),
-      cajero: 'Sistema de Recaudación',
-      nombre_pagador: sel.nombre_completo,
-      tipo_pagador: sel.tipo === 'socio' ? 'Socio titular' : 'Inquilino',
-      dni_pagador: sel.dni,
-      codigo_puesto: sel.codigo_puesto,
-      metodo_pago: this.metodoPago(),
-      comprobante: this.comprobante() || null,
-      observacion: this.observacionPago() || null,
-      detalle: this.distribucionFinal()
-        .filter(l => l.monto_aplicado > 0)
-        .map(l => ({
-          concepto: l.codigo_puesto && l.codigo_puesto !== sel.codigo_puesto
-            ? `${l.concepto} · ${l.codigo_puesto}`
-            : l.concepto,
-          periodo: l.periodo_label,
-          saldo_original: l.saldo_pendiente,
-          aplicado: l.monto_aplicado,
-          cubierto_completo: l.cubierto_completo,
-        })),
-      total_pagado: this.totalAplicado(),
-      saldo_a_favor: this.saldoRestante(),
-      monto_recibido: this.montoRecibido(),
-      saldo_utilizado: this.saldoUtilizado(),
-    };
+    const datos = this.reciboConfirmadoSnapshot();
+    if (!datos) return;
 
     this.formatoGenerando.set(formato);
     this.generandoPdf.set(true);
@@ -1049,6 +1196,8 @@ export class PagoWizardComponent implements OnInit {
     this.modoDistribucion.set('automatico');
     this.distribucionManualMap.set(new Map());
     this.codigoTransaccion.set(null);
+    this.fechaPagoPersistida.set(null);
+    this.idempotencyKey.set(null);
     this.errorGuardado.set(null);
   }
 }

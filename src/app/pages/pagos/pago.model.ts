@@ -12,6 +12,7 @@ export interface BusquedaResultado {
 
 export interface DeudaItem {
   monto_id: number;
+  puesto_id?: number | null;
   concepto: string;
   /** Código del espacio al que pertenece el cargo (null = cargo personal). */
   codigo_puesto?: string | null;
@@ -25,6 +26,7 @@ export interface DeudaItem {
 
 export interface LineaFifo {
   monto_id: number;
+  puesto_id?: number | null;
   concepto: string;
   codigo_puesto?: string | null;
   periodo_label: string;

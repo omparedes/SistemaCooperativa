@@ -8,6 +8,7 @@ export interface PersonaResumen {
   estado?: string;
   habilitado?: boolean;
   saldo_a_favor: number;
+  updated_at?: string;
   codigo_puesto?: string;
   puesto_id?: number;
   deuda_pendiente: number;
@@ -15,6 +16,8 @@ export interface PersonaResumen {
 
 export interface DeudaItem {
   id: number;
+  puesto_id?: number | null;
+  codigo_puesto?: string | null;
   concepto: string;
   periodo_anio: number;
   periodo_mes: number;
@@ -30,6 +33,7 @@ export interface PagoResumen {
   id: number;
   codigo_transaccion: string;
   fecha_pago: string;
+  updated_at?: string;
   monto_total: number;
   metodo_pago: string;
   comprobante?: string;
@@ -64,11 +68,35 @@ export interface NuevoAbonoForm {
 export interface EditarPagoForm {
   comprobante: string;
   fecha_pago: string;  // ISO date string YYYY-MM-DD
+  motivo: string;
 }
 
 export interface ModificarCargoForm {
   monto: number;
   observacion: string;
+}
+
+export interface AjusteSaldoItem {
+  id: number;
+  tipo_pagador: TipoPersona;
+  saldo_anterior: number;
+  diferencia: number;
+  saldo_resultante: number;
+  motivo: string;
+  referencia: string | null;
+  pago_vinculado_id: number | null;
+  ajuste_revertido_id: number | null;
+  ya_revertido?: boolean;
+  created_at: string;
+  actor: string;
+}
+
+export interface AjustarSaldoForm {
+  saldo_objetivo: number;
+  motivo: string;
+  referencia: string;
+  pago_vinculado_id: number | null;
+  ajuste_revertido_id?: number | null;
 }
 
 export const MESES_NOMBRES = [

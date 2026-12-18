@@ -1,6 +1,7 @@
 import { inject, Injectable } from '@angular/core';
 import { SUPABASE_CLIENT } from '../../core/services/supabase.client';
 import { AbonoLog, ResultadoRecaudacion, SocioTarjeta } from './recaudacion.model';
+import { construirFechaPagoLimaISO } from '../../shared/utils/fecha-lima.util';
 
 interface SocioRow {
   id: number;
@@ -99,7 +100,7 @@ export class RecaudacionService {
     fecha: string,
   ): Promise<ResultadoRecaudacion> {
     const userId = (await this.db.auth.getUser()).data.user?.id ?? null;
-    const fechaIso = new Date(fecha + 'T12:00:00').toISOString();
+    const fechaIso = construirFechaPagoLimaISO(fecha);
 
     const { data, error } = await this.db.rpc('rpc_recaudacion_masiva', {
       p_abonos:  abonos,

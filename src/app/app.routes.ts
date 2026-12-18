@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { adminGuard, authGuard, noAuthGuard } from './core/guards/auth.guard';
+import { capacidadGuard } from './core/guards/capacidad.guard';
 import { LoginComponent } from './pages/auth-pages/login/login.component';
 import { NotFoundComponent } from './pages/other-page/not-found/not-found.component';
 import { AppLayoutComponent } from './shared/layout/app-layout/app-layout.component';
@@ -66,6 +67,20 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./pages/pagos/pago-wizard.component').then(m => m.PagoWizardComponent),
         title: 'Registrar Pago | Cooperativa Primero de Mayo',
+      },
+      {
+        path: 'pagos/gestion-recibos',
+        loadComponent: () =>
+          import('./pages/pagos/gestion-recibos/gestion-recibos.component').then(m => m.GestionRecibosComponent),
+        canActivate: [capacidadGuard('gestion_recibos')],
+        title: 'Gestión de Recibos | Cooperativa Primero de Mayo',
+      },
+      {
+        path: 'pagos/historico-preview',
+        loadComponent: () =>
+          import('./pages/pagos/historico-preview/recibos-historicos-preview.component').then(m => m.RecibosHistoricosPreviewComponent),
+        canActivate: [capacidadGuard('gestion_recibos')],
+        title: 'Histórico Físico (Vista Previa) | Cooperativa Primero de Mayo',
       },
       {
         path: 'pagos/recaudacion-diaria',

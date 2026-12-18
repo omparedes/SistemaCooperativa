@@ -156,11 +156,20 @@ export class PagosService {
 
     for (const row of (socioRes.data ?? []) as unknown as SocioBusquedaRow[]) {
       const puesto = row.titularidad_vigente[0]?.puesto;
-      if (!puesto) continue;
-      const key = `socio-${row.id}-${puesto.id}`;
+      const key = `socio-${row.id}-${puesto?.id ?? 'sin-puesto'}`;
       if (clavesVistas.has(key)) continue;
       clavesVistas.add(key);
-      resultados.push(this.mapearResultado('socio', row.id, row.dni, row.nombres, row.apellidos, puesto.id, puesto.codigo_puesto));
+      resultados.push(
+        this.mapearResultado(
+          'socio',
+          row.id,
+          row.dni,
+          row.nombres,
+          row.apellidos,
+          puesto?.id ?? null,
+          puesto?.codigo_puesto ?? '—',
+        ),
+      );
     }
 
     for (const row of (inquilinoRes.data ?? []) as unknown as InquilinoBusquedaRow[]) {
@@ -258,6 +267,16 @@ export class PagosService {
     return Number((data as { saldo_a_favor: number } | null)?.saldo_a_favor ?? 0);
   }
 
+  async obtenerFlagCobroExactoSaldoNegativo(): Promise<boolean> {
+    const { data, error } = await this.db
+      .from('parametros_operativos_caja')
+      .select('habilitado')
+      .eq('clave', 'PERMITIR_COBRO_EXACTO_SALDO_NEGATIVO')
+      .maybeSingle();
+    if (error || !data) return false;
+    return Boolean((data as { habilitado: boolean }).habilitado);
+  }
+
   async procesarPago(params: {
     resultado: BusquedaResultado;
     distribucion: LineaFifo[];
@@ -266,7 +285,18 @@ export class PagosService {
     metodo_pago: MetodoPago;
     comprobante: string;
     observacion: string;
-  }): Promise<{ pago_id: number; codigo_transaccion: string }> {
+    fecha_pago?: string | null;
+    idempotency_key?: string | null;
+    expected_saldo?: number | null;
+    es_anticipo_puro?: boolean;
+  }): Promise<{
+    pago_id: number;
+    codigo_transaccion: string;
+    fecha_pago?: string;
+    created_at?: string;
+    requiere_revision?: boolean;
+    idempotente?: boolean;
+  }> {
 
     const { data: authData } = await this.db.auth.getUser();
     const userId = authData.user?.id ?? null;
@@ -286,8 +316,23 @@ export class PagosService {
         cubierto_completo: l.cubierto_completo,
       }));
 
+    // Si el pagador no tiene puesto vigente (p. ej. ocupante histórico), tomar el puesto único de las deudas aplicadas
+    let puestoPago = params.resultado.puesto_id;
+    if (puestoPago == null) {
+      const puestosDeuda = Array.from(
+        new Set(
+          params.distribucion
+            .filter(l => l.monto_aplicado > 0 && l.puesto_id != null)
+            .map(l => l.puesto_id as number),
+        ),
+      );
+      if (puestosDeuda.length === 1) {
+        puestoPago = puestosDeuda[0];
+      }
+    }
+
     const { data, error } = await this.db.rpc('rpc_procesar_pago', {
-      p_puesto_id:       params.resultado.puesto_id,
+      p_puesto_id:       puestoPago,
       p_socio_id:        tipoPagador === 'socio'     ? params.resultado.persona_id : null,
       p_inquilino_id:    tipoPagador === 'inquilino' ? params.resultado.persona_id : null,
       p_monto_total:     params.monto_recibido,
@@ -297,12 +342,30 @@ export class PagosService {
       p_usuario_id:      userId,
       p_distribucion:    distribucion,
       p_saldo_utilizado: saldoUtil,
+      p_fecha_pago:       params.fecha_pago ?? null,
+      p_idempotency_key:  params.idempotency_key ?? null,
+      p_expected_saldo:   params.expected_saldo ?? null,
+      p_es_anticipo_puro: params.es_anticipo_puro ?? false,
     });
 
     if (error) throw new Error(error.message);
 
-    const resultado = data as unknown as { pago_id: number; codigo_transaccion: string };
-    return { pago_id: resultado.pago_id, codigo_transaccion: resultado.codigo_transaccion };
+    const resultado = data as unknown as {
+      pago_id: number;
+      codigo_transaccion: string;
+      fecha_pago?: string;
+      created_at?: string;
+      requiere_revision?: boolean;
+      idempotente?: boolean;
+    };
+    return {
+      pago_id: resultado.pago_id,
+      codigo_transaccion: resultado.codigo_transaccion,
+      fecha_pago: resultado.fecha_pago,
+      created_at: resultado.created_at,
+      requiere_revision: resultado.requiere_revision,
+      idempotente: resultado.idempotente,
+    };
   }
 
   // -------------------------------------------------------------------------
@@ -404,7 +467,7 @@ export class PagosService {
       .channel(`pagos-${tipo}-${id}`)
       .on(
         'postgres_changes',
-        { event: 'INSERT', schema: 'public', table: 'pagos', filter: filtro },
+        { event: '*', schema: 'public', table: 'pagos', filter: filtro },
         () => onCambio(),
       )
       .subscribe();

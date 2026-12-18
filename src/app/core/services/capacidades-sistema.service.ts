@@ -1,0 +1,73 @@
+import { computed, inject, Injectable, signal } from '@angular/core';
+import { SUPABASE_CLIENT } from './supabase.client';
+
+export interface CapacidadesBackend {
+  caja_estabilizada: boolean;
+  ajustes_saldo: boolean;
+  gestion_recibos: boolean;
+}
+
+const CAPACIDADES_POR_DEFECTO: CapacidadesBackend = {
+  caja_estabilizada: false,
+  ajustes_saldo: false,
+  gestion_recibos: false,
+};
+
+@Injectable({ providedIn: 'root' })
+export class CapacidadesSistemaService {
+  private readonly db = inject(SUPABASE_CLIENT);
+  private readonly estado = signal<CapacidadesBackend>(CAPACIDADES_POR_DEFECTO);
+  private readonly cargado = signal(false);
+  private readonly error = signal<string | null>(null);
+  private inflight: Promise<CapacidadesBackend> | null = null;
+
+  readonly capacidades = this.estado.asReadonly();
+  readonly estaCargado = this.cargado.asReadonly();
+  readonly errorCapacidades = this.error.asReadonly();
+
+  readonly cajaEstabilizadaHabilitada = computed(() => this.estado().caja_estabilizada);
+  readonly ajustesSaldoHabilitado = computed(() => this.estado().ajustes_saldo);
+  readonly gestionRecibosHabilitado = computed(() => this.estado().gestion_recibos);
+
+  async cargar(forzar = false): Promise<CapacidadesBackend> {
+    if (this.cargado() && !forzar) {
+      return this.estado();
+    }
+    if (this.inflight && !forzar) {
+      return this.inflight;
+    }
+
+    this.inflight = this.consultar();
+    try {
+      return await this.inflight;
+    } finally {
+      this.inflight = null;
+    }
+  }
+
+  private async consultar(): Promise<CapacidadesBackend> {
+    this.error.set(null);
+    const { data, error } = await this.db.rpc('rpc_capacidades_sistema');
+    if (error) {
+      const msg = (error.message || '').toLowerCase();
+      const code = String((error as { code?: string }).code ?? '');
+      // Función ausente en backend previo a 00101: modo degradado explícito sin ocultar errores de permisos/red
+      if (code === 'PGRST202' || code === '42883' || msg.includes('could not find the function') || msg.includes('does not exist')) {
+        this.estado.set(CAPACIDADES_POR_DEFECTO);
+        this.cargado.set(true);
+        return CAPACIDADES_POR_DEFECTO;
+      }
+      this.error.set(error.message || 'No se pudieron consultar las capacidades del servidor.');
+      throw new Error(error.message || 'Error de permisos o red al consultar capacidades.');
+    }
+
+    const parsed: CapacidadesBackend = {
+      caja_estabilizada: Boolean((data as Partial<CapacidadesBackend> | null)?.caja_estabilizada),
+      ajustes_saldo: Boolean((data as Partial<CapacidadesBackend> | null)?.ajustes_saldo),
+      gestion_recibos: Boolean((data as Partial<CapacidadesBackend> | null)?.gestion_recibos),
+    };
+    this.estado.set(parsed);
+    this.cargado.set(true);
+    return parsed;
+  }
+}

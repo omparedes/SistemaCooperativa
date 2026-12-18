@@ -1,5 +1,9 @@
 import { inject, Injectable } from '@angular/core';
 import {
+  formatearFechaLargaLima,
+  formatearFechaTicketLima,
+} from '../../shared/utils/fecha-lima.util';
+import {
   ConfiguracionRecibos,
   ConfiguracionRecibosService,
   FormatoImpresion,
@@ -158,11 +162,19 @@ export interface ReciboDatos {
   observacion?: string | null;
   detalle: LinhaRecibo[];
   total_pagado: number;
-  saldo_a_favor: number;
+  saldo_a_favor?: number;
+  /** Nota informativa para reimpresiones históricas sin snapshot completo de saldo en emisión. */
+  advertenciaHistorica?: string | null;
   /** Dinero nuevo ingresado en caja/banco en esta operación (0 si fue 100 % con saldo a favor). */
   monto_recibido?: number;
   /** Saldo a favor acumulado aplicado en esta operación. */
   saldo_utilizado?: number;
+  /** Marca el comprobante como copia o reimpresión controlada. */
+  esCopia?: boolean;
+  /** Número de versión cuando el recibo fue rectificado (> 1). */
+  versionRectificada?: number;
+  /** Referencia al correlativo o versión original al emitir rectificación/copia. */
+  referenciaOriginal?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -174,18 +186,11 @@ const MESES_ES = [
 ];
 
 function formatFechaLarga(d: Date): string {
-  const hh = d.getHours().toString().padStart(2, '0');
-  const mm = d.getMinutes().toString().padStart(2, '0');
-  return `${d.getDate()} de ${MESES_ES[d.getMonth()]} de ${d.getFullYear()} — ${hh}:${mm} hrs`;
+  return formatearFechaLargaLima(d);
 }
 
 function formatFechaTicket(d: Date): string {
-  const dd = d.getDate().toString().padStart(2, '0');
-  const mm = (d.getMonth() + 1).toString().padStart(2, '0');
-  const yyyy = d.getFullYear();
-  const hh = d.getHours().toString().padStart(2, '0');
-  const min = d.getMinutes().toString().padStart(2, '0');
-  return `${dd}/${mm}/${yyyy}  ${hh}:${min} hrs`;
+  return formatearFechaTicketLima(d);
 }
 
 const FUENTES: FontDictionary = {
@@ -1878,8 +1883,15 @@ export class PdfGeneratorService {
     } else if (esMixto) {
       notasPie.push(`Desglose del pago: ${d.metodo_pago} recibido S/ ${montoRecibido.toFixed(2)} + Saldo a favor aplicado S/ ${saldoUtilizado.toFixed(2)}.`);
     }
-    if (d.saldo_a_favor > 0) {
-      notasPie.push(`Saldo a favor restante del pagador: S/ ${d.saldo_a_favor.toFixed(2)}.`);
+    if (d.saldo_a_favor !== undefined && d.saldo_a_favor > 0) {
+      notasPie.push(
+        d.esCopia
+          ? `Excedente generado en emisión: S/ ${d.saldo_a_favor.toFixed(2)}.`
+          : `Saldo a favor restante del pagador: S/ ${d.saldo_a_favor.toFixed(2)}.`
+      );
+    }
+    if (d.advertenciaHistorica) {
+      notasPie.push(d.advertenciaHistorica);
     }
     const bloquesSaldoFavor = notasPie.length > 0
       ? [{ text: notasPie.join('  ·  '), fontSize: 8, italics: true, color: R.primario, margin: [0, 0, 0, 16] as [number, number, number, number] }]
@@ -1931,6 +1943,12 @@ export class PdfGeneratorService {
           stack: [
             { text: d.codigo_transaccion, fontSize: 14, bold: true, color: R.primario },
             { text: formatFechaLarga(d.fecha_pago), fontSize: 8.5, color: R.grisTxt, margin: [0, 2, 0, 0] },
+            ...((d.versionRectificada && d.versionRectificada > 1)
+              ? [{ text: `VERSIÓN RECTIFICADA v${d.versionRectificada}${d.referenciaOriginal ? ' · Ref. ' + d.referenciaOriginal : ''}`, fontSize: 8, bold: true, color: '#B45309', margin: [0, 3, 0, 0] }]
+              : []),
+            ...(d.esCopia
+              ? [{ text: 'COPIA / REIMPRESIÓN', fontSize: 8, bold: true, color: '#4B5563', margin: [0, 2, 0, 0] }]
+              : []),
           ],
           margin: [0, 0, 0, 12],
         },
@@ -2136,8 +2154,18 @@ export class PdfGeneratorService {
     } else {
       desgloses.push({ text: `· Importe recibido (${d.metodo_pago}): S/ ${montoRecibido.toFixed(2)}`, fontSize: 7.2, color: '#000000' } as unknown as DocDefinition);
     }
-    if (d.saldo_a_favor > 0) {
-      desgloses.push({ text: `· Saldo a favor restante: S/ ${d.saldo_a_favor.toFixed(2)}`, fontSize: 7.2, bold: true, color: '#000000' } as unknown as DocDefinition);
+    if (d.saldo_a_favor !== undefined && d.saldo_a_favor > 0) {
+      desgloses.push({
+        text: d.esCopia
+          ? `· Excedente generado en emisión: S/ ${d.saldo_a_favor.toFixed(2)}`
+          : `· Saldo a favor restante: S/ ${d.saldo_a_favor.toFixed(2)}`,
+        fontSize: 7.2,
+        bold: true,
+        color: '#000000',
+      } as unknown as DocDefinition);
+    }
+    if (d.advertenciaHistorica) {
+      desgloses.push({ text: `· ${d.advertenciaHistorica}`, fontSize: 6.5, italics: true, color: '#333333' } as unknown as DocDefinition);
     }
 
     const contentTicket: DocDefinition[] = [
@@ -2148,6 +2176,12 @@ export class PdfGeneratorService {
       // Título y código
       { text: 'RECIBO DE PAGO', fontSize: 10, bold: true, alignment: 'center', color: '#000000' } as unknown as DocDefinition,
       { text: d.codigo_transaccion, fontSize: 9, bold: true, alignment: 'center', margin: [0, 1, 0, 2], color: '#000000' } as unknown as DocDefinition,
+      ...((d.versionRectificada && d.versionRectificada > 1)
+        ? [{ text: `RECTIFICADO v${d.versionRectificada}${d.referenciaOriginal ? ' (' + d.referenciaOriginal + ')' : ''}`, fontSize: 7.5, bold: true, alignment: 'center', margin: [0, 0, 0, 1], color: '#000000' } as unknown as DocDefinition]
+        : []),
+      ...(d.esCopia
+        ? [{ text: 'COPIA / REIMPRESIÓN', fontSize: 7.5, bold: true, alignment: 'center', margin: [0, 0, 0, 2], color: '#000000' } as unknown as DocDefinition]
+        : []),
       lineaSolidaTicket(0.8),
 
       // Datos de la operación (ancho de etiqueta ajustado a 50 pt para dar 148.43 pt al valor)
@@ -2264,6 +2298,16 @@ export class PdfGeneratorService {
       content: contentTicket,
       // IMPORTANTE: NO incluir propiedad `footer` para evitar error Infinity en páginas con height 'auto'
     } as unknown as DocDefinition;
+  }
+
+  /** Construye la definición de documento pdfmake para A4 o Ticket 80mm (útil también para verificación de contenido). */
+  async construirDefinicionRecibo(
+    d: ReciboDatos,
+    formato: FormatoImpresion,
+    cfgOverride?: ConfiguracionRecibos,
+  ): Promise<DocDefinition> {
+    const cfg = cfgOverride ?? await this.configSvc.cargar();
+    return this.construirDocumento(d, cfg, null, formato);
   }
 }
 

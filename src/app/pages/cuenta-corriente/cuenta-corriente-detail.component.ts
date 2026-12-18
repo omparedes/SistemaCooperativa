@@ -1,8 +1,18 @@
 import { Component, computed, inject, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { CuentaCorrienteService } from './cuenta-corriente.service';
+import { AuthService } from '../../core/services/auth.service';
+import { CapacidadesSistemaService } from '../../core/services/capacidades-sistema.service';
 import { resumirPagoConSaldo } from '../pagos/pago.model';
 import {
+  construirFechaPagoLimaISO,
+  fechaALimaISO,
+  formatearFechaTicketLima,
+  hoyLimaISO,
+} from '../../shared/utils/fecha-lima.util';
+import {
+  AjustarSaldoForm,
+  AjusteSaldoItem,
   DeudaItem,
   EditarPagoForm,
   MESES_NOMBRES,
@@ -22,17 +32,22 @@ function formatPeriodo(anio: number, mes: number): string {
 }
 function formatFecha(s: string): string {
   if (!s) return '—';
-  return new Date(s).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' });
+  return new Date(s).toLocaleDateString('es-PE', {
+    timeZone: 'America/Lima',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+  });
 }
 function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return hoyLimaISO();
 }
 function fechaToInputDate(isoStr: string): string {
   if (!isoStr) return todayIso();
-  return new Date(isoStr).toISOString().slice(0, 10);
+  return fechaALimaISO(isoStr);
 }
 
-type Tab = 'deudas' | 'pagos';
+type Tab = 'deudas' | 'pagos' | 'ajustes';
 
 @Component({
   selector: 'app-cuenta-corriente-detail',
@@ -91,36 +106,59 @@ type Tab = 'deudas' | 'pagos';
               </div>
             </div>
 
-            <!-- Botones de acción -->
-            <div class="flex gap-2">
-              <button (click)="abrirNuevoCargo()"
-                      class="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700
-                             transition hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700">
-                <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
-                </svg>
-                Nuevo Cargo
-              </button>
-              <button (click)="abrirNuevoAbono()"
-                      class="flex items-center gap-1.5 rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white
-                             transition hover:bg-green-700">
-                <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
-                </svg>
-                Nuevo Abono
-              </button>
-            </div>
+            <!-- Botones de acción (Caja puede abonar; Administrador gestiona cargos/ajustes) -->
+            @if (authSvc.esCaja()) {
+              <div class="flex flex-wrap gap-2">
+                @if (authSvc.esAdmin()) {
+                  <button (click)="abrirNuevoCargo()"
+                          class="flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700
+                                 transition hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700">
+                    <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                      <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+                    </svg>
+                    Nuevo Cargo
+                  </button>
+                }
+                <button (click)="abrirNuevoAbono()"
+                        class="flex items-center gap-1.5 rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white
+                               transition hover:bg-green-700">
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+                  </svg>
+                  Nuevo Abono
+                </button>
+                @if (authSvc.esAdmin() && capSvc.ajustesSaldoHabilitado()) {
+                  <button (click)="abrirAjustarSaldo()"
+                          class="flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-800
+                                 transition hover:bg-amber-100 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-300 dark:hover:bg-amber-900/50">
+                    Ajustar Saldo
+                  </button>
+                }
+              </div>
+            }
           </div>
         </div>
 
         <!-- ── KPIs ──────────────────────────────────────────────────────── -->
         <div class="mb-6 grid grid-cols-2 gap-4 sm:grid-cols-4">
-          <!-- Saldo a favor -->
-          <div class="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-800/40 dark:bg-emerald-900/20">
-            <p class="text-xs font-medium text-emerald-600 dark:text-emerald-400">Saldo a Favor</p>
-            <p class="mt-1 text-2xl font-bold text-emerald-700 dark:text-emerald-300">
+          <!-- Saldo a favor / en revisión -->
+          <div class="rounded-2xl border p-4"
+               [class]="persona()!.saldo_a_favor < -0.005
+                 ? 'border-amber-300 bg-amber-50 dark:border-amber-700/60 dark:bg-amber-900/30'
+                 : 'border-emerald-200 bg-emerald-50 dark:border-emerald-800/40 dark:bg-emerald-900/20'">
+            <p class="text-xs font-medium"
+               [class]="persona()!.saldo_a_favor < -0.005 ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-600 dark:text-emerald-400'">
+              {{ persona()!.saldo_a_favor < -0.005 ? 'Saldo en Revisión' : 'Saldo a Favor' }}
+            </p>
+            <p class="mt-1 text-2xl font-bold"
+               [class]="persona()!.saldo_a_favor < -0.005 ? 'text-amber-800 dark:text-amber-200' : 'text-emerald-700 dark:text-emerald-300'">
               {{ formatSoles(persona()!.saldo_a_favor) }}
             </p>
+            @if (persona()!.saldo_a_favor < -0.005) {
+              <p class="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                Requiere regularización administrativa
+              </p>
+            }
           </div>
           <!-- Deuda total -->
           <div class="rounded-2xl border p-4"
@@ -178,6 +216,20 @@ type Tab = 'deudas' | 'pagos';
                 {{ pagosActivos().length }}
               </span>
             </button>
+            @if (capSvc.ajustesSaldoHabilitado()) {
+              <button (click)="tab.set('ajustes')"
+                      class="flex items-center gap-2 px-6 py-4 text-sm font-medium transition border-b-2"
+                      [class]="tab() === 'ajustes'
+                        ? 'border-brand-500 text-brand-600 dark:text-brand-400'
+                        : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'">
+                Ajustes de Saldo
+                @if (ajustesSaldo().length > 0) {
+                  <span class="rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">
+                    {{ ajustesSaldo().length }}
+                  </span>
+                }
+              </button>
+            }
           </div>
 
           <!-- ── TAB DEUDAS ─────────────────────────────────────────────── -->
@@ -199,7 +251,9 @@ type Tab = 'deudas' | 'pagos';
                     <tr class="bg-white dark:bg-gray-800">
                       <td class="px-5 py-3.5">
                         <p class="font-medium text-gray-800 dark:text-white">{{ d.concepto }}</p>
-                        <p class="text-xs text-gray-400">{{ formatPeriodo(d.periodo_anio, d.periodo_mes) }}</p>
+                        <p class="text-xs text-gray-400">
+                          {{ formatPeriodo(d.periodo_anio, d.periodo_mes) }}@if (d.codigo_puesto) { · {{ d.codigo_puesto }}}
+                        </p>
                       </td>
                       <td class="px-5 py-3.5 text-right text-gray-600 dark:text-gray-300">{{ formatSoles(d.monto) }}</td>
                       <td class="px-5 py-3.5 text-right text-green-600 dark:text-green-400">
@@ -219,26 +273,100 @@ type Tab = 'deudas' | 'pagos';
                         </span>
                       </td>
                       <td class="px-5 py-3.5 text-center">
-                        <div class="flex items-center justify-center gap-1.5">
-                          <button (click)="abrirModificarCargo(d)"
-                                  class="rounded-lg border border-blue-200 px-3 py-1 text-xs font-medium text-blue-600
-                                         hover:bg-blue-50 dark:border-blue-800 dark:text-blue-400 dark:hover:bg-blue-900/20">
-                            Modificar
-                          </button>
-                          @if (d.ya_pagado === 0) {
-                            <button (click)="confirmarAnularCargo(d)"
-                                    class="rounded-lg border border-red-200 px-3 py-1 text-xs font-medium text-red-600
-                                           hover:bg-red-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-900/20">
-                              Anular
+                        @if (authSvc.esAdmin()) {
+                          <div class="flex items-center justify-center gap-1.5">
+                            <button (click)="abrirModificarCargo(d)"
+                                    class="rounded-lg border border-blue-200 px-3 py-1 text-xs font-medium text-blue-600
+                                           hover:bg-blue-50 dark:border-blue-800 dark:text-blue-400 dark:hover:bg-blue-900/20">
+                              Modificar
                             </button>
-                          }
-                        </div>
+                            @if (d.ya_pagado === 0) {
+                              <button (click)="confirmarAnularCargo(d)"
+                                      class="rounded-lg border border-red-200 px-3 py-1 text-xs font-medium text-red-600
+                                             hover:bg-red-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-900/20">
+                                Anular
+                              </button>
+                            }
+                          </div>
+                        } @else {
+                          <span class="text-xs text-gray-400">Solo lectura</span>
+                        }
                       </td>
                     </tr>
                   } @empty {
                     <tr>
                       <td colspan="6" class="py-10 text-center text-sm text-gray-400">
                         No hay deudas pendientes.
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+
+          <!-- ── TAB AJUSTES DE SALDO ──────────────────────────────────── -->
+          @if (tab() === 'ajustes') {
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm">
+                <thead class="bg-gray-50 dark:bg-gray-700/50">
+                  <tr>
+                    <th class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Fecha Lima</th>
+                    <th class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Actor</th>
+                    <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Anterior</th>
+                    <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Diferencia</th>
+                    <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Resultante</th>
+                    <th class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Motivo / Referencia</th>
+                    @if (authSvc.esAdmin()) {
+                      <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Acción</th>
+                    }
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                  @for (a of ajustesSaldo(); track a.id) {
+                    <tr class="bg-white dark:bg-gray-800">
+                      <td class="px-5 py-3.5 text-xs text-gray-600 dark:text-gray-300">
+                        {{ formatFechaHoraLima(a.created_at) }}
+                      </td>
+                      <td class="px-5 py-3.5 text-xs font-medium text-gray-800 dark:text-white">
+                        {{ a.actor }}
+                      </td>
+                      <td class="px-5 py-3.5 text-right text-gray-600 dark:text-gray-300">
+                        {{ formatSoles(a.saldo_anterior) }}
+                      </td>
+                      <td class="px-5 py-3.5 text-right font-semibold"
+                          [class]="a.diferencia >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'">
+                        {{ a.diferencia >= 0 ? '+' : '' }}{{ formatSoles(a.diferencia) }}
+                      </td>
+                      <td class="px-5 py-3.5 text-right font-bold text-gray-800 dark:text-white">
+                        {{ formatSoles(a.saldo_resultante) }}
+                      </td>
+                      <td class="px-5 py-3.5">
+                        <p class="text-xs text-gray-800 dark:text-gray-200">{{ a.motivo }}</p>
+                        @if (a.referencia) {
+                          <p class="text-[11px] text-gray-400">Ref: {{ a.referencia }}</p>
+                        }
+                        @if (a.ajuste_revertido_id) {
+                          <p class="text-[11px] text-amber-600 dark:text-amber-400">Reversión de ajuste #{{ a.ajuste_revertido_id }}</p>
+                        }
+                      </td>
+                      @if (authSvc.esAdmin()) {
+                        <td class="px-5 py-3.5 text-right">
+                          @if (!a.ya_revertido && !a.ajuste_revertido_id) {
+                            <button (click)="abrirRevertirAjuste(a)"
+                                    class="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 hover:bg-amber-100 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-300">
+                              Revertir ajuste
+                            </button>
+                          } @else if (a.ya_revertido) {
+                            <span class="text-[11px] text-gray-400">Revertido</span>
+                          }
+                        </td>
+                      }
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td colspan="6" class="py-10 text-center text-sm text-gray-400">
+                        No hay ajustes de saldo registrados.
                       </td>
                     </tr>
                   }
@@ -304,21 +432,25 @@ type Tab = 'deudas' | 'pagos';
                         </div>
                       </td>
                       <td class="px-5 py-3.5 text-center">
-                        @if (!pg.anulado) {
+                        @if (!pg.anulado && authSvc.esAdmin()) {
                           <div class="flex items-center justify-center gap-1.5">
-                            <button (click)="abrirEditarPago(pg)"
-                                    class="rounded-lg border border-blue-200 px-3 py-1 text-xs font-medium text-blue-600
-                                           hover:bg-blue-50 dark:border-blue-800 dark:text-blue-400 dark:hover:bg-blue-900/20">
-                              Editar
-                            </button>
+                            @if (capSvc.gestionRecibosHabilitado()) {
+                              <button (click)="abrirEditarPago(pg)"
+                                      class="rounded-lg border border-blue-200 px-3 py-1 text-xs font-medium text-blue-600
+                                             hover:bg-blue-50 dark:border-blue-800 dark:text-blue-400 dark:hover:bg-blue-900/20">
+                                Editar
+                              </button>
+                            }
                             <button (click)="confirmarAnularPago(pg)"
                                     class="rounded-lg border border-red-200 px-3 py-1 text-xs font-medium text-red-600
                                            hover:bg-red-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-900/20">
                               Anular
                             </button>
                           </div>
-                        } @else {
+                        } @else if (pg.anulado) {
                           <span class="text-xs text-gray-400">Anulado</span>
+                        } @else {
+                          <span class="text-xs text-gray-400">Solo lectura</span>
                         }
                       </td>
                     </tr>
@@ -326,6 +458,76 @@ type Tab = 'deudas' | 'pagos';
                     <tr>
                       <td colspan="6" class="py-10 text-center text-sm text-gray-400">
                         No hay pagos registrados.
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          }
+
+          <!-- ── TAB AJUSTES DE SALDO ──────────────────────────────────── -->
+          @if (tab() === 'ajustes') {
+            <div class="overflow-x-auto">
+              <table class="w-full text-sm">
+                <thead class="bg-gray-50 dark:bg-gray-700/50">
+                  <tr>
+                    <th class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Fecha Lima</th>
+                    <th class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Actor</th>
+                    <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Anterior</th>
+                    <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Diferencia</th>
+                    <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Resultante</th>
+                    <th class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Motivo / Referencia</th>
+                    @if (authSvc.esAdmin()) {
+                      <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Acción</th>
+                    }
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                  @for (a of ajustesSaldo(); track a.id) {
+                    <tr class="bg-white dark:bg-gray-800">
+                      <td class="px-5 py-3.5 text-xs text-gray-600 dark:text-gray-300">
+                        {{ formatFechaHoraLima(a.created_at) }}
+                      </td>
+                      <td class="px-5 py-3.5 text-xs font-medium text-gray-800 dark:text-white">
+                        {{ a.actor }}
+                      </td>
+                      <td class="px-5 py-3.5 text-right text-gray-600 dark:text-gray-300">
+                        {{ formatSoles(a.saldo_anterior) }}
+                      </td>
+                      <td class="px-5 py-3.5 text-right font-semibold"
+                          [class]="a.diferencia >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'">
+                        {{ a.diferencia >= 0 ? '+' : '' }}{{ formatSoles(a.diferencia) }}
+                      </td>
+                      <td class="px-5 py-3.5 text-right font-bold text-gray-800 dark:text-white">
+                        {{ formatSoles(a.saldo_resultante) }}
+                      </td>
+                      <td class="px-5 py-3.5">
+                        <p class="text-xs text-gray-800 dark:text-gray-200">{{ a.motivo }}</p>
+                        @if (a.referencia) {
+                          <p class="text-[11px] text-gray-400">Ref: {{ a.referencia }}</p>
+                        }
+                        @if (a.ajuste_revertido_id) {
+                          <p class="text-[11px] text-amber-600 dark:text-amber-400">Reversión de ajuste #{{ a.ajuste_revertido_id }}</p>
+                        }
+                      </td>
+                      @if (authSvc.esAdmin()) {
+                        <td class="px-5 py-3.5 text-right">
+                          @if (!a.ya_revertido && !a.ajuste_revertido_id) {
+                            <button (click)="abrirRevertirAjuste(a)"
+                                    class="rounded-md border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-700 hover:bg-amber-100 dark:border-amber-700/60 dark:bg-amber-900/20 dark:text-amber-300">
+                              Revertir ajuste
+                            </button>
+                          } @else if (a.ya_revertido) {
+                            <span class="text-[11px] text-gray-400">Revertido</span>
+                          }
+                        </td>
+                      }
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td colspan="6" class="py-10 text-center text-sm text-gray-400">
+                        No hay ajustes de saldo registrados.
                       </td>
                     </tr>
                   }
@@ -654,6 +856,13 @@ type Tab = 'deudas' | 'pagos';
                      [value]="editarPagoForm().fecha_pago"
                      (input)="setEditFecha($event)"/>
             </div>
+            <div>
+              <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Motivo de corrección (mín. 5 caracteres) *</label>
+              <input type="text" placeholder="Sustento de la modificación…"
+                     class="h-10 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                     [value]="editarPagoForm().motivo"
+                     (input)="setEditMotivo($event)"/>
+            </div>
           </div>
           <div class="mt-5 flex justify-end gap-2">
             <button (click)="cerrarModales()"
@@ -668,29 +877,108 @@ type Tab = 'deudas' | 'pagos';
         </div>
       </div>
     }
+
+    <!-- ── MODAL: AJUSTAR SALDO A FAVOR ────────────────────────────────────── -->
+    @if (modalAjusteSaldo()) {
+      <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div class="w-full max-w-md rounded-2xl border border-gray-200 bg-white p-6 shadow-xl dark:border-gray-700 dark:bg-gray-dark">
+          <h3 class="mb-1 text-base font-bold text-gray-800 dark:text-white">Ajustar Saldo a Favor</h3>
+          <p class="mb-4 text-xs text-gray-500 dark:text-gray-400">
+            Regularización auditada de saldo. Queda registrada en el libro de ajustes.
+          </p>
+
+          <div class="mb-4 grid grid-cols-3 gap-2 rounded-xl border border-gray-200 bg-gray-50 p-3 text-center dark:border-gray-700 dark:bg-gray-800/60">
+            <div>
+              <p class="text-[11px] text-gray-400">Actual</p>
+              <p class="text-sm font-bold text-gray-800 dark:text-white">{{ formatSoles(persona()?.saldo_a_favor ?? 0) }}</p>
+            </div>
+            <div>
+              <p class="text-[11px] text-gray-400">Diferencia</p>
+              <p class="text-sm font-bold text-amber-600 dark:text-amber-400">
+                {{ ajusteDiferenciaPreview() >= 0 ? '+' : '' }}{{ formatSoles(ajusteDiferenciaPreview()) }}
+              </p>
+            </div>
+            <div>
+              <p class="text-[11px] text-gray-400">Resultante</p>
+              <p class="text-sm font-bold text-emerald-600 dark:text-emerald-400">{{ formatSoles(ajusteForm().saldo_objetivo) }}</p>
+            </div>
+          </div>
+
+          @if (errorModal()) {
+            <p class="mb-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-900/30 dark:text-red-400">{{ errorModal() }}</p>
+          }
+
+          <div class="space-y-3">
+            <div>
+              <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Nuevo saldo objetivo (S/) *</label>
+              <input type="number" min="0" step="0.01"
+                     [readonly]="!!ajusteForm().ajuste_revertido_id"
+                     class="h-10 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                     [value]="ajusteForm().saldo_objetivo"
+                     (input)="setAjusteObjetivo($event)"/>
+              @if (ajusteForm().ajuste_revertido_id) {
+                <p class="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+                  Reversión vinculada al ajuste #{{ ajusteForm().ajuste_revertido_id }} (importe inverso exacto calculado).
+                </p>
+              }
+            </div>
+            <div>
+              <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Motivo / Sustento (mín. 10 caracteres) *</label>
+              <textarea rows="3" placeholder="Ej. Regularización de saldo negativo histórico tras revisión de boletas…"
+                        class="w-full rounded-lg border border-gray-300 bg-gray-50 p-3 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                        [value]="ajusteForm().motivo"
+                        (input)="setAjusteMotivo($event)"></textarea>
+            </div>
+            <div>
+              <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Referencia documental (opcional)</label>
+              <input type="text" placeholder="Ej. ACTA-012-2026 / Informe Contabilidad"
+                     class="h-10 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                     [value]="ajusteForm().referencia"
+                     (input)="setAjusteReferencia($event)"/>
+            </div>
+          </div>
+
+          <div class="mt-5 flex justify-end gap-2">
+            <button (click)="cerrarModales()"
+                    class="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-600 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700">
+              Cancelar
+            </button>
+            <button (click)="guardarAjusteSaldo()" [disabled]="guardando()"
+                    class="flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-60">
+              @if (guardando()) { Guardando… } @else { Registrar Ajuste }
+            </button>
+          </div>
+        </div>
+      </div>
+    }
   `,
 })
 export class CuentaCorrienteDetailComponent implements OnInit {
-  private readonly svc    = inject(CuentaCorrienteService);
-  private readonly route  = inject(ActivatedRoute);
-  private readonly router = inject(Router);
+  private readonly svc     = inject(CuentaCorrienteService);
+  readonly authSvc         = inject(AuthService);
+  readonly capSvc          = inject(CapacidadesSistemaService);
+  private readonly route   = inject(ActivatedRoute);
+  private readonly router  = inject(Router);
 
-  readonly formatSoles  = formatSoles;
-  readonly resumenPago  = resumirPagoConSaldo;
-  readonly formatPeriodo = formatPeriodo;
-  readonly formatFecha  = formatFecha;
-  readonly mesesOpts    = MESES_NOMBRES.slice(1).map((l, i) => ({ label: l, v: i + 1 }));
+  readonly formatSoles          = formatSoles;
+  readonly resumenPago          = resumirPagoConSaldo;
+  readonly formatPeriodo        = formatPeriodo;
+  readonly formatFecha          = formatFecha;
+  readonly formatFechaHoraLima  = (s: string) => formatearFechaTicketLima(s);
+  readonly mesesOpts            = MESES_NOMBRES.slice(1).map((l, i) => ({ label: l, v: i + 1 }));
 
   // Estado
-  readonly cargando = signal(true);
-  readonly error    = signal<string | null>(null);
-  readonly detalle  = signal<PersonaDetalle | null>(null);
-  readonly tab      = signal<Tab>('deudas');
-  readonly conceptos = signal<{ id: number; nombre: string }[]>([]);
+  readonly cargando     = signal(true);
+  readonly error        = signal<string | null>(null);
+  readonly detalle      = signal<PersonaDetalle | null>(null);
+  readonly ajustesSaldo = signal<AjusteSaldoItem[]>([]);
+  readonly tab          = signal<Tab>('deudas');
+  readonly conceptos    = signal<{ id: number; nombre: string }[]>([]);
 
   // Modales
   readonly modalCargo       = signal(false);
   readonly modalAbono       = signal(false);
+  readonly modalAjusteSaldo = signal(false);
   readonly modalAnularCargo = signal<DeudaItem | null>(null);
   readonly modalAnularPago  = signal<PagoResumen | null>(null);
   readonly motivoAnulacion  = signal('');
@@ -710,11 +998,25 @@ export class CuentaCorrienteDetailComponent implements OnInit {
 
   // ── Editar pago ───────────────────────────────────────────────────────────
   readonly modalEditarPago = signal<PagoResumen | null>(null);
-  readonly editarPagoForm  = signal<EditarPagoForm>({ comprobante: '', fecha_pago: todayIso() });
+  readonly editarPagoForm  = signal<EditarPagoForm>({ comprobante: '', fecha_pago: todayIso(), motivo: '' });
 
   // ── Modificar cargo ───────────────────────────────────────────────────────
   readonly modalModificarCargo = signal<DeudaItem | null>(null);
   readonly modificarCargoForm  = signal<ModificarCargoForm>({ monto: 0, observacion: '' });
+
+  // ── Ajustar saldo a favor ─────────────────────────────────────────────────
+  readonly ajusteForm = signal<AjustarSaldoForm>({
+    saldo_objetivo: 0,
+    motivo: '',
+    referencia: '',
+    pago_vinculado_id: null,
+  });
+  readonly ajusteIdempotencyKey = signal<string | null>(null);
+  readonly ajusteDiferenciaPreview = computed(() => {
+    const actual = Number(this.persona()?.saldo_a_favor ?? 0);
+    const objetivo = Number(this.ajusteForm().saldo_objetivo ?? 0);
+    return Math.round((objetivo - actual) * 100) / 100;
+  });
 
   // Computed
   readonly persona          = computed(() => this.detalle()?.persona ?? null);
@@ -754,22 +1056,32 @@ export class CuentaCorrienteDetailComponent implements OnInit {
   }
   setAbonoDeuda(ev: Event): void {
     const v = +(ev.target as HTMLSelectElement).value || null;
+    if (this.abonoForm().monto_deuda_id === v) return;
     this.abonoForm.update(f => ({ ...f, monto_deuda_id: v }));
+    this.renovarClaveAbono();
   }
   setAbonoMonto(ev: Event): void {
     const v = +(ev.target as HTMLInputElement).value;
+    if (this.abonoForm().monto === v) return;
     this.abonoForm.update(f => ({ ...f, monto: v }));
+    this.renovarClaveAbono();
   }
   setAbonoMetodo(metodo: 'Efectivo' | 'Transferencia'): void {
+    if (this.abonoForm().metodo_pago === metodo) return;
     this.abonoForm.update(f => ({ ...f, metodo_pago: metodo }));
+    this.renovarClaveAbono();
   }
   setAbonoComprobante(ev: Event): void {
     const v = (ev.target as HTMLInputElement).value;
+    if (this.abonoForm().comprobante === v) return;
     this.abonoForm.update(f => ({ ...f, comprobante: v }));
+    this.renovarClaveAbono();
   }
   setAbonoFecha(ev: Event): void {
     const v = (ev.target as HTMLInputElement).value;
+    if (this.abonoForm().fecha_pago === v) return;
     this.abonoForm.update(f => ({ ...f, fecha_pago: v }));
+    this.renovarClaveAbono();
   }
   setMotivo(ev: Event): void {
     this.motivoAnulacion.set((ev.target as HTMLInputElement).value);
@@ -782,6 +1094,10 @@ export class CuentaCorrienteDetailComponent implements OnInit {
     const v = (ev.target as HTMLInputElement).value;
     this.editarPagoForm.update(f => ({ ...f, fecha_pago: v }));
   }
+  setEditMotivo(ev: Event): void {
+    const v = (ev.target as HTMLInputElement).value;
+    this.editarPagoForm.update(f => ({ ...f, motivo: v }));
+  }
   setModMonto(ev: Event): void {
     const v = +(ev.target as HTMLInputElement).value;
     this.modificarCargoForm.update(f => ({ ...f, monto: v }));
@@ -789,6 +1105,19 @@ export class CuentaCorrienteDetailComponent implements OnInit {
   setModObservacion(ev: Event): void {
     const v = (ev.target as HTMLInputElement).value;
     this.modificarCargoForm.update(f => ({ ...f, observacion: v }));
+  }
+  setAjusteObjetivo(ev: Event): void {
+    const raw = parseFloat((ev.target as HTMLInputElement).value);
+    const v = Number.isNaN(raw) || raw < 0 ? 0 : Math.round(raw * 100) / 100;
+    this.ajusteForm.update(f => ({ ...f, saldo_objetivo: v }));
+  }
+  setAjusteMotivo(ev: Event): void {
+    const v = (ev.target as HTMLTextAreaElement).value;
+    this.ajusteForm.update(f => ({ ...f, motivo: v }));
+  }
+  setAjusteReferencia(ev: Event): void {
+    const v = (ev.target as HTMLInputElement).value;
+    this.ajusteForm.update(f => ({ ...f, referencia: v }));
   }
 
   async ngOnInit(): Promise<void> {
@@ -810,8 +1139,17 @@ export class CuentaCorrienteDetailComponent implements OnInit {
     this.cargando.set(true);
     this.error.set(null);
     try {
+      const caps = await this.capSvc.cargar();
       const d = await this.svc.obtenerDetalle(this.tipo, this.personaId);
       this.detalle.set(d);
+      if (caps.ajustes_saldo) {
+        this.ajustesSaldo.set(await this.svc.listarAjustesSaldo(this.tipo, this.personaId));
+      } else {
+        this.ajustesSaldo.set([]);
+        if (this.tab() === 'ajustes') {
+          this.tab.set('deudas');
+        }
+      }
     } catch (e: unknown) {
       this.error.set(e instanceof Error ? e.message : 'Error al cargar el detalle');
     } finally {
@@ -835,6 +1173,22 @@ export class CuentaCorrienteDetailComponent implements OnInit {
     this.modalCargo.set(true);
   }
 
+  readonly abonoIdempotencyKey = signal<string | null>(null);
+  readonly abonoFechaPagoISO = signal<string | null | undefined>(undefined);
+  readonly abonoIntentoIncierto = signal(false);
+
+  private nuevoUuidLocal(): string {
+    return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`;
+  }
+
+  private renovarClaveAbono(): void {
+    this.abonoIdempotencyKey.set(this.nuevoUuidLocal());
+    this.abonoFechaPagoISO.set(undefined);
+    this.abonoIntentoIncierto.set(false);
+  }
+
   abrirNuevoAbono(): void {
     this.errorModal.set(null);
     this.abonoForm.set({
@@ -842,6 +1196,7 @@ export class CuentaCorrienteDetailComponent implements OnInit {
       metodo_pago: 'Efectivo', comprobante: '', observacion: '',
       fecha_pago: todayIso(),
     });
+    this.renovarClaveAbono();
     this.modalAbono.set(true);
   }
 
@@ -850,6 +1205,7 @@ export class CuentaCorrienteDetailComponent implements OnInit {
     this.editarPagoForm.set({
       comprobante: pg.comprobante ?? '',
       fecha_pago:  fechaToInputDate(pg.fecha_pago),
+      motivo:      '',
     });
     this.modalEditarPago.set(pg);
   }
@@ -874,13 +1230,100 @@ export class CuentaCorrienteDetailComponent implements OnInit {
 
   cerrarModales(): void {
     if (this.guardando()) return;
+    const habiaIntentoIncierto = this.modalAbono() && this.abonoIntentoIncierto();
     this.modalCargo.set(false);
     this.modalAbono.set(false);
+    this.abonoFechaPagoISO.set(undefined);
+    this.abonoIntentoIncierto.set(false);
+    this.modalAjusteSaldo.set(false);
     this.modalAnularCargo.set(null);
     this.modalAnularPago.set(null);
     this.modalEditarPago.set(null);
     this.modalModificarCargo.set(null);
     this.errorModal.set(null);
+    if (habiaIntentoIncierto) {
+      void this.cargarDetalle();
+    }
+  }
+
+  abrirAjustarSaldo(): void {
+    this.errorModal.set(null);
+    const actual = Number(this.persona()?.saldo_a_favor ?? 0);
+    this.ajusteForm.set({
+      saldo_objetivo: actual < 0 ? 0 : actual,
+      motivo: '',
+      referencia: '',
+      pago_vinculado_id: null,
+      ajuste_revertido_id: null,
+    });
+    this.ajusteIdempotencyKey.set(
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    );
+    this.modalAjusteSaldo.set(true);
+  }
+
+  abrirRevertirAjuste(ajuste: AjusteSaldoItem): void {
+    this.errorModal.set(null);
+    const actual = Number(this.persona()?.saldo_a_favor ?? 0);
+    const objetivo = Math.round((actual - Number(ajuste.diferencia)) * 100) / 100;
+    this.ajusteForm.set({
+      saldo_objetivo: objetivo,
+      motivo: `Reversión compensatoria de ajuste #${ajuste.id}`,
+      referencia: ajuste.referencia ?? `REV-AJUSTE-${ajuste.id}`,
+      pago_vinculado_id: ajuste.pago_vinculado_id,
+      ajuste_revertido_id: ajuste.id,
+    });
+    this.ajusteIdempotencyKey.set(
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+    );
+    this.modalAjusteSaldo.set(true);
+  }
+
+  async guardarAjusteSaldo(): Promise<void> {
+    const p = this.persona();
+    const form = this.ajusteForm();
+    if (!p) return;
+    if (form.saldo_objetivo < 0) {
+      this.errorModal.set('El saldo objetivo no puede ser negativo.');
+      return;
+    }
+    if (form.motivo.trim().length < 10) {
+      this.errorModal.set('El motivo debe tener al menos 10 caracteres.');
+      return;
+    }
+    if (!p.updated_at) {
+      this.errorModal.set('No se encontró la marca de concurrencia (updated_at). Recargue la ficha.');
+      return;
+    }
+    const key = this.ajusteIdempotencyKey() ?? (
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(16).slice(2)}`
+    );
+    this.ajusteIdempotencyKey.set(key);
+
+    this.errorModal.set(null);
+    this.guardando.set(true);
+    try {
+      await this.svc.ajustarSaldoFavor({
+        tipo: this.tipo,
+        personaId: this.personaId,
+        form,
+        expectedUpdatedAt: p.updated_at,
+        idempotencyKey: key,
+      });
+      this.modalAjusteSaldo.set(false);
+      await this.cargarDetalle();
+      this.tab.set('ajustes');
+    } catch (e: unknown) {
+      this.errorModal.set(e instanceof Error ? e.message : 'Error al registrar el ajuste');
+    } finally {
+      this.guardando.set(false);
+    }
   }
 
   // ── Acciones ──────────────────────────────────────────────────────────────
@@ -902,20 +1345,65 @@ export class CuentaCorrienteDetailComponent implements OnInit {
     }
   }
 
+  private esErrorRespuestaIncierta(e: unknown): boolean {
+    const msg = (e instanceof Error ? e.message : String(e ?? '')).toLowerCase();
+    return (
+      msg.includes('failed to fetch') ||
+      msg.includes('network') ||
+      msg.includes('timeout') ||
+      msg.includes('aborted') ||
+      msg.includes('load failed') ||
+      msg.includes('502') ||
+      msg.includes('503') ||
+      msg.includes('504') ||
+      msg.includes('err_')
+    );
+  }
+
   async guardarAbono(): Promise<void> {
+    if (this.guardando()) return;
+    const form = this.abonoForm();
+    const key = this.abonoIdempotencyKey() ?? this.nuevoUuidLocal();
+    this.abonoIdempotencyKey.set(key);
+
+    let fechaEfectiva = this.abonoFechaPagoISO();
+    if (fechaEfectiva === undefined) {
+      fechaEfectiva = form.fecha_pago ? construirFechaPagoLimaISO(form.fecha_pago) : null;
+      this.abonoFechaPagoISO.set(fechaEfectiva);
+    }
+
+    const deudaSel = this.deudasPendientes().find(d => d.id === form.monto_deuda_id);
+    const puestoPago = deudaSel?.puesto_id ?? this.persona()?.puesto_id ?? null;
+
     this.errorModal.set(null);
     this.guardando.set(true);
     try {
       await this.svc.crearAbono(
         this.tipo, this.personaId,
-        this.persona()?.puesto_id ?? null,
-        this.abonoForm(),
+        puestoPago,
+        form,
+        this.persona()?.saldo_a_favor ?? null,
+        key,
+        fechaEfectiva,
       );
       this.modalAbono.set(false);
+      this.abonoIdempotencyKey.set(null);
+      this.abonoFechaPagoISO.set(undefined);
+      this.abonoIntentoIncierto.set(false);
       await this.cargarDetalle();
       this.tab.set('pagos');
     } catch (e: unknown) {
-      this.errorModal.set(e instanceof Error ? e.message : 'Error al registrar el abono');
+      const rawMsg = e instanceof Error ? e.message : 'Error al registrar el abono';
+      const baseMsg = rawMsg.replace(/\.+$/, '');
+      if (this.esErrorRespuestaIncierta(e)) {
+        this.abonoIntentoIncierto.set(true);
+        this.errorModal.set(
+          `Respuesta incierta (${baseMsg}). El pago pudo registrarse en el servidor: puede reintentar sin duplicar o cerrar esta ventana para verificar el historial antes de volver a cobrar.`,
+        );
+      } else {
+        this.abonoIntentoIncierto.set(false);
+        this.errorModal.set(`Operación rechazada: ${baseMsg}. No se registró ningún pago.`);
+      }
     } finally {
       this.guardando.set(false);
     }
@@ -924,10 +1412,21 @@ export class CuentaCorrienteDetailComponent implements OnInit {
   async guardarEditPago(): Promise<void> {
     const pg = this.modalEditarPago();
     if (!pg) return;
+    if (this.editarPagoForm().motivo.trim().length < 5) {
+      this.errorModal.set('El motivo de corrección es obligatorio (mínimo 5 caracteres).');
+      return;
+    }
     this.errorModal.set(null);  // limpiar error previo antes de reintentar
     this.guardando.set(true);
     try {
-      await this.svc.editarPago(pg.id, this.editarPagoForm());
+      await this.svc.editarPago(
+        {
+          id: pg.id,
+          metodo_pago: pg.metodo_pago as 'Efectivo' | 'Transferencia',
+          updated_at: pg.updated_at,
+        },
+        this.editarPagoForm(),
+      );
       this.modalEditarPago.set(null);
       await this.cargarDetalle();
     } catch (e: unknown) {

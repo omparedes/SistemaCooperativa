@@ -1,7 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { Component, ElementRef, QueryList, ViewChildren, ChangeDetectorRef, computed, signal, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
+import { Component, ElementRef, QueryList, ViewChildren, ChangeDetectorRef, computed, inject, signal, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { SidebarService } from '../../../core/services/sidebar.service';
+import { CapacidadesSistemaService } from '../../../core/services/capacidades-sistema.service';
 import { NavigationEnd, Router, RouterModule } from '@angular/router';
 import { SafeHtmlPipe } from '../../pipe/safe-html.pipe';
 import { SidebarWidgetComponent } from './app-sidebar-widget.component';
@@ -27,6 +28,7 @@ type NavItem = {
   templateUrl: './app-sidebar.component.html',
 })
 export class AppSidebarComponent implements OnInit, OnDestroy {
+  private readonly capSvc = inject(CapacidadesSistemaService);
 
   // Main nav items
   navItems: NavItem[] = [
@@ -52,9 +54,11 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
       name: 'Caja e Ingresos',
       icon: `<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="1" x2="12" y2="23"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg>`,
       subItems: [
-        { name: 'Registrar Pago',       path: '/pagos/registrar',           pro: false },
-        { name: 'Recaudación Tarjeta',  path: '/recaudacion',               pro: false },
-        { name: 'Caja Rápida',          path: '/pagos/ingresos-internos',   pro: false },
+        { name: 'Registrar Pago',             path: '/pagos/registrar',           pro: false },
+        { name: 'Gestión de Recibos',         path: '/pagos/gestion-recibos',     pro: false },
+        { name: 'Histórico Físico (Vista Previa)', path: '/pagos/historico-preview', pro: false },
+        { name: 'Recaudación Tarjeta',        path: '/recaudacion',               pro: false },
+        { name: 'Caja Rápida',                path: '/pagos/ingresos-internos',   pro: false },
       ]
     },
     {
@@ -209,6 +213,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     );
 
     // Carga inicial
+    void this.aplicarCapacidadesMenu();
     const initialPath = this.cleanPath(this.router.url);
     this.currentPath.set(initialPath);
     this.setActiveMenuFromRoute(initialPath);
@@ -220,6 +225,23 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   ngOnDestroy() {
     window.removeEventListener('storage', this.onStorageEvent);
     this.subscription.unsubscribe();
+  }
+
+  private async aplicarCapacidadesMenu(): Promise<void> {
+    try {
+      const caps = await this.capSvc.cargar();
+      if (!caps.gestion_recibos) {
+        const ocultos = new Set(['/pagos/gestion-recibos', '/pagos/historico-preview']);
+        this.navItems = this.navItems.map(item =>
+          item.subItems
+            ? { ...item, subItems: item.subItems.filter(s => !ocultos.has(s.path)) }
+            : item,
+        );
+        this.cdr.detectChanges();
+      }
+    } catch {
+      // Si falla por permisos/red, se mantiene la navegación estándar sin ocultar por error transitorio
+    }
   }
 
   private cleanPath(url: string): string {
