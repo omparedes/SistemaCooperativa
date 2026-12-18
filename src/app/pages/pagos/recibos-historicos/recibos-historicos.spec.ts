@@ -5,8 +5,9 @@ import {
   calcularResumenLineas,
   sugerirSiguienteNumeroFisico,
 } from './recibos-historicos.model';
+import { RecibosHistoricosService } from './recibos-historicos.service';
 
-describe('FIN-002A Recibos Históricos (capacidades y helpers)', () => {
+describe('FIN-002A.1 Recibos Históricos (capacidades, catálogos, edición y helpers)', () => {
   it('calcula subtotales por método y marca transferencia sin referencia sin inventarla', () => {
     const res = calcularResumenLineas([
       {
@@ -66,5 +67,41 @@ describe('FIN-002A Recibos Históricos (capacidades y helpers)', () => {
     expect(caps.gestion_recibos).toBeTrue();
     expect(caps.recibos_historicos).toBeFalse();
     expect(svc.recibosHistoricosHabilitado()).toBeFalse();
+  });
+
+  it('cargarCatalogos propaga error real en vez de devolver listas vacías silenciosas (R1)', async () => {
+    const chain = {
+      select: () => chain,
+      is: () => chain,
+      order: () => Promise.resolve({ data: null, error: { message: 'permission denied for socios' } }),
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        RecibosHistoricosService,
+        { provide: SUPABASE_CLIENT, useValue: { from: () => chain } },
+      ],
+    });
+
+    const svc = TestBed.inject(RecibosHistoricosService);
+    await expectAsync(svc.cargarCatalogos()).toBeRejectedWithError(/Error cargando/);
+  });
+
+  it('listarRecibos retorna items y total_count para paginación real (R5)', async () => {
+    const rpcSpy = jasmine.createSpy('rpc').and.resolveTo({
+      data: { items: [{ id: 10, numero_fisico: '000010' }], total_count: 250 },
+      error: null,
+    });
+    TestBed.configureTestingModule({
+      providers: [
+        RecibosHistoricosService,
+        { provide: SUPABASE_CLIENT, useValue: { rpc: rpcSpy } },
+      ],
+    });
+
+    const svc = TestBed.inject(RecibosHistoricosService);
+    const res = await svc.listarRecibos({ limit: 50, offset: 50 });
+    expect(res.total_count).toBe(250);
+    expect(res.items.length).toBe(1);
+    expect(rpcSpy).toHaveBeenCalledWith('rpc_rh_listar_recibos', jasmine.objectContaining({ p_limit: 50, p_offset: 50 }));
   });
 });
