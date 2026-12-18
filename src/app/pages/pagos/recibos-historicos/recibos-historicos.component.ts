@@ -538,33 +538,75 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
           @if (auth.esAdmin()) {
             <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
               <div class="space-y-2 rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
-                <h3 class="text-xs font-bold text-gray-800 dark:text-white">Configurar Talonario Físico (Administrador)</h3>
+                <div class="flex items-center justify-between">
+                  <h3 class="text-xs font-bold text-gray-800 dark:text-white">
+                    {{ editandoTalonarioId() ? 'Editar Talonario #' + editandoTalonarioId() : 'Configurar Talonario Físico (Administrador)' }}
+                  </h3>
+                  @if (editandoTalonarioId()) {
+                    <button type="button" (click)="cancelarEdicionTalonario()"
+                            class="text-[11px] font-medium text-gray-500 underline hover:text-gray-700">
+                      Cancelar edición
+                    </button>
+                  }
+                </div>
                 <div class="grid grid-cols-2 gap-2">
-                  <input type="text" placeholder="Código (ej. TAL-2026-S1)" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="nuevoTalCodigo()" (input)="nuevoTalCodigo.set(asValue($event))"/>
-                  <input type="text" placeholder="Serie (ej. 001)" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="nuevoTalSerie()" (input)="nuevoTalSerie.set(asValue($event))"/>
-                  <input type="text" placeholder="Ámbito/Libro (ej. 2026-L1)" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="nuevoTalAmbito()" (input)="nuevoTalAmbito.set(asValue($event))"/>
-                  <select class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                          [value]="nuevoTalTipo()" (change)="nuevoTalTipo.set(asValue($event))">
-                    <option value="mixto">Mixto</option>
-                    <option value="socio">Solo Socios</option>
-                    <option value="inquilino">Solo Inquilinos</option>
-                    <option value="tercero">Solo Terceros</option>
-                  </select>
-                  <input type="date" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="nuevoTalInicio()" (input)="nuevoTalInicio.set(asValue($event))"/>
-                  <input type="date" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="nuevoTalCorte()" (input)="nuevoTalCorte.set(asValue($event))"/>
-                  <input type="number" placeholder="Rango desde (opc.)" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="nuevoTalDesde() ?? ''" (input)="nuevoTalDesde.set(asNumberOrNull($event))"/>
-                  <input type="number" placeholder="Rango hasta (opc.)" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="nuevoTalHasta() ?? ''" (input)="nuevoTalHasta.set(asNumberOrNull($event))"/>
+                  <div>
+                    <label class="mb-0.5 block text-[11px] text-gray-500">Código talonario *</label>
+                    <input type="text" placeholder="Ej. SOC-034101-034200" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                           [value]="nuevoTalCodigo()" (input)="nuevoTalCodigo.set(asValue($event))"/>
+                  </div>
+                  <div>
+                    <label class="mb-0.5 block text-[11px] text-gray-500">Serie / Identificador interno *</label>
+                    <input type="text" placeholder="Ej. SOC, INQ o 001" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                           [value]="nuevoTalSerie()" (input)="nuevoTalSerie.set(asValue($event))"/>
+                  </div>
+                  <div>
+                    <label class="mb-0.5 block text-[11px] text-gray-500">Ámbito / Libro</label>
+                    <input type="text" placeholder="Ej. 2026-034101-034200" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                           [value]="nuevoTalAmbito()" (input)="nuevoTalAmbito.set(asValue($event))"/>
+                  </div>
+                  <div>
+                    <label class="mb-0.5 block text-[11px] text-gray-500">Pagador objetivo</label>
+                    <select class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                            [value]="nuevoTalTipo()" (change)="nuevoTalTipo.set(asValue($event))">
+                      <option value="mixto">Mixto</option>
+                      <option value="socio">Solo Socios</option>
+                      <option value="inquilino">Solo Inquilinos</option>
+                      <option value="tercero">Solo Terceros</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="mb-0.5 block text-[11px] text-gray-500">Inicio emisión autorizada (talonario)</label>
+                    <input type="date" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                           [value]="nuevoTalInicio()" (input)="nuevoTalInicio.set(asValue($event))"/>
+                  </div>
+                  <div>
+                    <label class="mb-0.5 block text-[11px] text-gray-500">Corte real de emisión (opc., no inventar)</label>
+                    <input type="date" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                           [value]="nuevoTalCorte()" (input)="nuevoTalCorte.set(asValue($event))"/>
+                  </div>
+                  <div>
+                    <label class="mb-0.5 block text-[11px] text-gray-500">Folio desde (opc.)</label>
+                    <input type="number" placeholder="Ej. 34101" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                           [value]="nuevoTalDesde() ?? ''" (input)="nuevoTalDesde.set(asNumberOrNull($event))"/>
+                  </div>
+                  <div>
+                    <label class="mb-0.5 block text-[11px] text-gray-500">Folio hasta (opc.)</label>
+                    <input type="number" placeholder="Ej. 34200" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                           [value]="nuevoTalHasta() ?? ''" (input)="nuevoTalHasta.set(asNumberOrNull($event))"/>
+                  </div>
+                  <div class="col-span-2 flex items-center justify-between gap-2">
+                    <input type="text" placeholder="Observación de configuración (opc.)" class="h-8 flex-1 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                           [value]="nuevoTalObservacion()" (input)="nuevoTalObservacion.set(asValue($event))"/>
+                    <label class="flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300">
+                      <input type="checkbox" [checked]="nuevoTalActivo()" (change)="nuevoTalActivo.set(asChecked($event))"/>
+                      Activo
+                    </label>
+                  </div>
                 </div>
                 <button type="button" (click)="crearTalonario()"
                         class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white">
-                  Guardar Talonario
+                  {{ editandoTalonarioId() ? 'Actualizar Talonario' : 'Guardar Talonario' }}
                 </button>
               </div>
 
@@ -582,6 +624,66 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                         class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white">
                   Guardar Meta
                 </button>
+              </div>
+
+              <div class="lg:col-span-2 overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-dark">
+                <div class="border-b border-gray-100 px-4 py-2.5 dark:border-gray-700">
+                  <h4 class="text-xs font-bold text-gray-800 dark:text-white">Talonarios Registrados ({{ talonarios().length }})</h4>
+                </div>
+                <div class="overflow-x-auto">
+                  <table class="min-w-full divide-y divide-gray-200 text-xs dark:divide-gray-700">
+                    <thead class="bg-gray-50 dark:bg-gray-800/60">
+                      <tr>
+                        <th class="px-3 py-2 text-left">Código / Serie</th>
+                        <th class="px-3 py-2 text-left">Tipo</th>
+                        <th class="px-3 py-2 text-left">Rango / Capacidad</th>
+                        <th class="px-3 py-2 text-left">Inicio / Corte real</th>
+                        <th class="px-3 py-2 text-right">Digitados / Anul. / Pend.</th>
+                        <th class="px-3 py-2 text-center">Estado</th>
+                        <th class="px-3 py-2 text-center">Acción</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                      @for (tl of talonarios(); track tl.id) {
+                        <tr>
+                          <td class="px-3 py-2">
+                            <p class="font-mono font-semibold text-gray-800 dark:text-white">{{ tl.codigo_talonario }}</p>
+                            <p class="text-[11px] text-gray-500">Serie {{ tl.serie }} · Ámbito {{ tl.ambito_numeracion }}</p>
+                          </td>
+                          <td class="px-3 py-2 capitalize">{{ tl.tipo_pagador_objetivo }}</td>
+                          <td class="px-3 py-2">
+                            @if (tl.rango_desde !== null && tl.rango_hasta !== null) {
+                              <span>{{ tl.rango_desde }} – {{ tl.rango_hasta }} ({{ tl.capacidad_esperada ?? (tl.rango_hasta - tl.rango_desde + 1) }})</span>
+                            } @else {
+                              <span class="text-gray-400">Sin rango confirmado</span>
+                            }
+                          </td>
+                          <td class="px-3 py-2">
+                            <span>{{ tl.fecha_inicio_habilitada }}</span>
+                            <span class="text-gray-400"> → {{ tl.fecha_corte_real || 'Sin corte' }}</span>
+                          </td>
+                          <td class="px-3 py-2 text-right">
+                            {{ tl.total_registrados }} / {{ tl.total_anulados ?? 0 }} / {{ tl.total_pendientes_revision ?? 0 }}
+                          </td>
+                          <td class="px-3 py-2 text-center">
+                            <span class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                                  [class]="tl.activo ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'">
+                              {{ tl.activo ? 'Activo' : 'Inactivo' }}
+                            </span>
+                          </td>
+                          <td class="px-3 py-2 text-center">
+                            <button type="button" (click)="editarTalonario(tl)"
+                                    class="rounded border border-blue-300 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-50">
+                              Editar
+                            </button>
+                          </td>
+                        </tr>
+                      } @empty {
+                        <tr><td colspan="7" class="py-4 text-center text-gray-400">No hay talonarios configurados.</td></tr>
+                      }
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           }
@@ -962,6 +1064,9 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly nuevoTalCorte = signal('');
   readonly nuevoTalDesde = signal<number | null>(null);
   readonly nuevoTalHasta = signal<number | null>(null);
+  readonly nuevoTalActivo = signal(true);
+  readonly nuevoTalObservacion = signal('');
+  readonly editandoTalonarioId = signal<number | null>(null);
   readonly metaCantidad = signal(100);
   readonly metaCierre = signal<number | null>(null);
   readonly metaFuente = signal('');
@@ -1074,6 +1179,17 @@ export class RecibosHistoricosComponent implements OnInit {
     if (!tid) {
       this.errorGlobal.set('Seleccione un talonario.');
       return;
+    }
+    const talSel = this.talonarios().find(t => t.id === tid);
+    const numRaw = this.numeroFisico().trim();
+    if (talSel && /^\d{1,18}$/.test(numRaw)) {
+      const n = Number(numRaw);
+      if ((talSel.rango_desde !== null && n < talSel.rango_desde) || (talSel.rango_hasta !== null && n > talSel.rango_hasta)) {
+        this.errorGlobal.set(
+          `El folio "${numRaw}" (${n}) está fuera del rango del talonario ${talSel.codigo_talonario} (${talSel.rango_desde ?? '—'} a ${talSel.rango_hasta ?? '—'}).`,
+        );
+        return;
+      }
     }
     this.guardando.set(true);
     try {
@@ -1307,10 +1423,39 @@ export class RecibosHistoricosComponent implements OnInit {
     }
   }
 
+  editarTalonario(t: TalonarioHistorico): void {
+    this.editandoTalonarioId.set(t.id);
+    this.nuevoTalCodigo.set(t.codigo_talonario);
+    this.nuevoTalSerie.set(t.serie);
+    this.nuevoTalAmbito.set(t.ambito_numeracion);
+    this.nuevoTalTipo.set(t.tipo_pagador_objetivo);
+    this.nuevoTalInicio.set(t.fecha_inicio_habilitada);
+    this.nuevoTalCorte.set(t.fecha_corte_real ?? '');
+    this.nuevoTalDesde.set(t.rango_desde);
+    this.nuevoTalHasta.set(t.rango_hasta);
+    this.nuevoTalActivo.set(t.activo);
+    this.nuevoTalObservacion.set(t.observacion ?? '');
+  }
+
+  cancelarEdicionTalonario(): void {
+    this.editandoTalonarioId.set(null);
+    this.nuevoTalCodigo.set('');
+    this.nuevoTalSerie.set('');
+    this.nuevoTalAmbito.set('2026');
+    this.nuevoTalTipo.set('mixto');
+    this.nuevoTalInicio.set('2026-01-01');
+    this.nuevoTalCorte.set('');
+    this.nuevoTalDesde.set(null);
+    this.nuevoTalHasta.set(null);
+    this.nuevoTalActivo.set(true);
+    this.nuevoTalObservacion.set('');
+  }
+
   async crearTalonario(): Promise<void> {
     this.errorGlobal.set(null);
     try {
       await this.svc.guardarTalonario({
+        id: this.editandoTalonarioId() ?? undefined,
         codigo_talonario: this.nuevoTalCodigo(),
         serie: this.nuevoTalSerie(),
         ambito_numeracion: this.nuevoTalAmbito() || '2026',
@@ -1319,10 +1464,12 @@ export class RecibosHistoricosComponent implements OnInit {
         fecha_corte_real: this.nuevoTalCorte() || null,
         rango_desde: this.nuevoTalDesde(),
         rango_hasta: this.nuevoTalHasta(),
-        observacion: null,
+        activo: this.nuevoTalActivo(),
+        observacion: this.nuevoTalObservacion() || null,
       });
       this.talonarios.set(await this.svc.listarTalonarios());
-      this.mensajeOk.set('Talonario guardado.');
+      this.mensajeOk.set(this.editandoTalonarioId() ? 'Talonario actualizado.' : 'Talonario guardado.');
+      this.cancelarEdicionTalonario();
     } catch (e) {
       this.errorGlobal.set(e instanceof Error ? e.message : 'Error guardando talonario.');
     }
@@ -1397,6 +1544,10 @@ export class RecibosHistoricosComponent implements OnInit {
 
   asNumberOrZero(ev: Event): number {
     return this.asNumberOrNull(ev) ?? 0;
+  }
+
+  asChecked(ev: Event): boolean {
+    return (ev.target as HTMLInputElement).checked;
   }
 
   private lineaVacia(): LineaReciboHistorico {

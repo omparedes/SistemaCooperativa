@@ -25,6 +25,9 @@ export interface TalonarioHistorico {
   activo: boolean;
   observacion: string | null;
   total_registrados: number;
+  capacidad_esperada?: number | null;
+  total_anulados?: number;
+  total_pendientes_revision?: number;
   ultimo_numero_fisico: string | null;
 }
 

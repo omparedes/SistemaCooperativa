@@ -160,4 +160,105 @@ describe('FIN-002A.1 Recibos Históricos (capacidades, catálogos, edición y he
     expect(comp.mensajeOk()).toContain('reintento idempotente');
     expect(comp.solicitudIncierta()).toBeFalse();
   });
+
+  it('bloquea preventivamente folio numérico fuera de rango sin invocar registrarRecibo', async () => {
+    const registrarSpy = jasmine.createSpy('registrarRecibo');
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: RecibosHistoricosService,
+          useValue: {
+            cargarCatalogos: async () => ({ conceptos: [], personas: [], puestos: [] }),
+            listarTalonarios: async () => [],
+            registrarRecibo: registrarSpy,
+          },
+        },
+        {
+          provide: AuthService,
+          useValue: { esAdmin: signal(true), esCaja: signal(false), perfil: signal({ id: 'u1', rol: 'Administrador' }) },
+        },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(RecibosHistoricosComponent);
+    const comp = fixture.componentInstance;
+    comp.talonarios.set([{
+      id: 10,
+      codigo_talonario: 'SOC-034101-034200',
+      serie: 'SOC',
+      ambito_numeracion: '2026-034101-034200',
+      tipo_pagador_objetivo: 'socio',
+      fecha_inicio_habilitada: '2026-01-01',
+      fecha_corte_real: null,
+      rango_desde: 34101,
+      rango_hasta: 34200,
+      operador_asignado_id: null,
+      operador_asignado_nombre: null,
+      activo: true,
+      observacion: null,
+      total_registrados: 0,
+      capacidad_esperada: 100,
+      total_anulados: 0,
+      total_pendientes_revision: 0,
+      ultimo_numero_fisico: null,
+    }]);
+    comp.talonarioId.set(10);
+    comp.numeroFisico.set('034201');
+
+    await comp.guardarRecibo(false);
+
+    expect(registrarSpy).not.toHaveBeenCalled();
+    expect(comp.errorGlobal()).toContain('fuera del rango');
+  });
+
+  it('editarTalonario carga campos y crearTalonario envía id al guardar', async () => {
+    const guardarTalSpy = jasmine.createSpy('guardarTalonario').and.resolveTo({ ok: true, talonario_id: 10 });
+    const listarTalSpy = jasmine.createSpy('listarTalonarios').and.resolveTo([]);
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: RecibosHistoricosService,
+          useValue: {
+            cargarCatalogos: async () => ({ conceptos: [], personas: [], puestos: [] }),
+            listarTalonarios: listarTalSpy,
+            guardarTalonario: guardarTalSpy,
+          },
+        },
+        {
+          provide: AuthService,
+          useValue: { esAdmin: signal(true), esCaja: signal(false), perfil: signal({ id: 'u1', rol: 'Administrador' }) },
+        },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(RecibosHistoricosComponent);
+    const comp = fixture.componentInstance;
+    comp.editarTalonario({
+      id: 10,
+      codigo_talonario: 'SOC-034101-034200',
+      serie: 'SOC',
+      ambito_numeracion: '2026-034101-034200',
+      tipo_pagador_objetivo: 'socio',
+      fecha_inicio_habilitada: '2026-01-01',
+      fecha_corte_real: '2026-10-31',
+      rango_desde: 34101,
+      rango_hasta: 34200,
+      operador_asignado_id: null,
+      operador_asignado_nombre: null,
+      activo: true,
+      observacion: 'Talonario 1',
+      total_registrados: 1,
+      ultimo_numero_fisico: '034101',
+    });
+
+    expect(comp.editandoTalonarioId()).toBe(10);
+    await comp.crearTalonario();
+
+    expect(guardarTalSpy).toHaveBeenCalledWith(jasmine.objectContaining({
+      id: 10,
+      codigo_talonario: 'SOC-034101-034200',
+      fecha_corte_real: '2026-10-31',
+    }));
+    expect(comp.editandoTalonarioId()).toBeNull();
+  });
 });
