@@ -767,8 +767,8 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <input type="date" class="h-8 rounded border px-2 text-xs" [value]="edFecha()" (input)="edFecha.set(asValue($event))"/>
                   <select class="h-8 rounded border px-2 text-xs" [value]="edPuestoId() ?? ''" (change)="edPuestoId.set(asNumberOrNull($event))">
-                    <option value="">-- Sin puesto --</option>
-                    @for (pu of puestos(); track pu.id) { <option [value]="pu.id">Puesto {{ pu.codigo_puesto }}</option> }
+                    <option value="" [selected]="edPuestoId() === null">-- Sin puesto --</option>
+                    @for (pu of puestos(); track pu.id) { <option [value]="pu.id" [selected]="edPuestoId() === pu.id">Puesto {{ pu.codigo_puesto }}</option> }
                   </select>
                   <input type="text" placeholder="Fuente" class="h-8 rounded border px-2 text-xs" [value]="edFuente()" (input)="edFuente.set(asValue($event))"/>
                 </div>
@@ -1061,20 +1061,9 @@ export class RecibosHistoricosComponent implements OnInit {
   }
 
   async verificarSiYaGuardado(): Promise<void> {
-    this.errorGlobal.set(null);
-    try {
-      const res = await this.svc.listarRecibos({ talonario_id: this.talonarioId(), numero: this.numeroFisico(), limit: 5, offset: 0 });
-      if (res.items.length > 0) {
-        const encontrado = res.items[0];
-        this.solicitudIncierta.set(false);
-        this.mensajeOk.set(`Confirmado en servidor: ${encontrado.serie_fisica}-${encontrado.numero_fisico} (ID #${encontrado.id}, ${encontrado.estado}).`);
-        this.reiniciarFormularioCaptura(encontrado.numero_fisico);
-      } else {
-        this.errorGlobal.set('No aparece guardado aún; puede pulsar "Reintentar con misma clave".');
-      }
-    } catch (e) {
-      this.errorGlobal.set(e instanceof Error ? e.message : 'No se pudo consultar el servidor.');
-    }
+    // Recuperación inequívoca por idempotencyKey + payload original bloqueado en servidor;
+    // evita falsos positivos por coincidencia parcial de número (ej. 123 vs 1234).
+    await this.guardarRecibo(true);
   }
 
   async guardarRecibo(continuarSiguiente: boolean): Promise<void> {

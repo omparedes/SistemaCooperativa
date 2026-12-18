@@ -1,10 +1,13 @@
 import { TestBed } from '@angular/core/testing';
+import { signal } from '@angular/core';
+import { AuthService } from '../../../core/services/auth.service';
 import { CapacidadesSistemaService } from '../../../core/services/capacidades-sistema.service';
 import { SUPABASE_CLIENT } from '../../../core/services/supabase.client';
 import {
   calcularResumenLineas,
   sugerirSiguienteNumeroFisico,
 } from './recibos-historicos.model';
+import { RecibosHistoricosComponent } from './recibos-historicos.component';
 import { RecibosHistoricosService } from './recibos-historicos.service';
 
 describe('FIN-002A.1 Recibos Históricos (capacidades, catálogos, edición y helpers)', () => {
@@ -103,5 +106,58 @@ describe('FIN-002A.1 Recibos Históricos (capacidades, catálogos, edición y he
     expect(res.total_count).toBe(250);
     expect(res.items.length).toBe(1);
     expect(rpcSpy).toHaveBeenCalledWith('rpc_rh_listar_recibos', jasmine.objectContaining({ p_limit: 50, p_offset: 50 }));
+  });
+
+  it('verificarSiYaGuardado no confunde recibo 123 con 1234 y recupera por idempotencyKey exacta', async () => {
+    const listarSpy = jasmine.createSpy('listarRecibos').and.resolveTo({
+      items: [{ id: 99, numero_fisico: '1234', serie_fisica: '001', estado: 'REGISTRADO_PENDIENTE' }],
+      total_count: 1,
+    });
+    const registrarSpy = jasmine.createSpy('registrarRecibo').and.resolveTo({
+      ok: true,
+      idempotente: true,
+      recibo_id: 77,
+      serie_fisica: '001',
+      numero_fisico: '123',
+      total_general: 50,
+      estado: 'REGISTRADO_PENDIENTE',
+      atribucion_estado: 'VERIFICADA',
+    });
+
+    TestBed.configureTestingModule({
+      providers: [
+        {
+          provide: RecibosHistoricosService,
+          useValue: {
+            cargarCatalogos: async () => ({ conceptos: [], personas: [], puestos: [] }),
+            listarTalonarios: async () => [],
+            listarRecibos: listarSpy,
+            registrarRecibo: registrarSpy,
+          },
+        },
+        {
+          provide: AuthService,
+          useValue: { esAdmin: signal(false), esCaja: signal(true), perfil: signal({ id: 'u1', rol: 'Caja' }) },
+        },
+      ],
+    });
+
+    const fixture = TestBed.createComponent(RecibosHistoricosComponent);
+    const comp = fixture.componentInstance;
+    comp.talonarioId.set(1);
+    comp.numeroFisico.set('123');
+    comp.solicitudIncierta.set(true);
+    const claveOriginal = comp.idempotencyKey();
+
+    await comp.verificarSiYaGuardado();
+
+    expect(listarSpy).not.toHaveBeenCalled();
+    expect(registrarSpy).toHaveBeenCalledWith(jasmine.objectContaining({
+      numero_fisico: '123',
+      idempotency_key: claveOriginal,
+    }));
+    expect(comp.mensajeOk()).toContain('ID #77');
+    expect(comp.mensajeOk()).toContain('reintento idempotente');
+    expect(comp.solicitudIncierta()).toBeFalse();
   });
 });
