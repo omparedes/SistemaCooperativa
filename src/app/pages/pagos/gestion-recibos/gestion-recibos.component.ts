@@ -9,8 +9,28 @@ import {
   ReciboHistorialEvento,
 } from '../../../core/services/gestion-recibos.service';
 import { FormatoImpresion, PdfGeneratorService, ReciboDatos } from '../../../core/services/pdf-generator.service';
-import { mensajeAmigable } from '../../../shared/utils/errores';
+import { clasificarErrorConsulta, mensajeAmigable } from '../../../shared/utils/errores';
 import { fechaALimaISO, formatearFechaTicketLima, hoyLimaISO } from '../../../shared/utils/fecha-lima.util';
+
+export type EstadoConsultaRecibos =
+  | 'sin_buscar'
+  | 'consultando'
+  | 'con_resultados'
+  | 'sin_coincidencias'
+  | 'filtros_invalidos'
+  | 'timeout'
+  | 'error_conexion'
+  | 'error_autorizacion'
+  | 'error_servidor';
+
+export function rangoInicialRecibosLima(ahora: Date = new Date()): { fecha_desde: string; fecha_hasta: string } {
+  const hasta = hoyLimaISO(ahora);
+  const [y, m, d] = hasta.split('-').map(Number);
+  const baseUtc = new Date(Date.UTC(y, m - 1, d));
+  baseUtc.setUTCDate(baseUtc.getUTCDate() - 6);
+  const desde = baseUtc.toISOString().slice(0, 10);
+  return { fecha_desde: desde, fecha_hasta: hasta };
+}
 
 const MESES = ['', 'Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Set', 'Oct', 'Nov', 'Dic'];
 
@@ -289,7 +309,13 @@ function formatPeriodo(anio: number, mes: number): string {
               } @empty {
                 <tr>
                   <td colspan="7" class="py-12 text-center text-sm text-gray-400">
-                    @if (cargando()) { Cargando recibos… } @else { No se encontraron recibos para los filtros indicados. }
+                    @switch (estadoConsulta()) {
+                      @case ('consultando') { Consultando recibos… }
+                      @case ('sin_coincidencias') { No se encontraron recibos para los filtros indicados. }
+                      @case ('sin_buscar') { Ingrese filtros y pulse Buscar recibos. }
+                      @case ('filtros_invalidos') { Ajuste los filtros indicados para realizar la consulta. }
+                      @default { No se pudo completar la consulta. Revise el aviso superior e intente nuevamente. }
+                    }
                   </td>
                 </tr>
               }
@@ -565,6 +591,7 @@ export class GestionRecibosComponent implements OnInit {
   readonly conceptos = signal<ConceptoOpcion[]>([]);
   readonly recibos = signal<ReciboEmitidoItem[]>([]);
   readonly cargando = signal(false);
+  readonly estadoConsulta = signal<EstadoConsultaRecibos>('sin_buscar');
   readonly guardando = signal(false);
   readonly errorGeneral = signal<string | null>(null);
   readonly errorModal = signal<string | null>(null);
@@ -575,8 +602,7 @@ export class GestionRecibosComponent implements OnInit {
     codigo: '',
     pagador: '',
     puesto: '',
-    fecha_desde: '',
-    fecha_hasta: '',
+    ...rangoInicialRecibosLima(),
     tipo_fecha: 'pago',
     metodo: '',
     concepto_id: null,
@@ -658,8 +684,7 @@ export class GestionRecibosComponent implements OnInit {
       codigo: '',
       pagador: '',
       puesto: '',
-      fecha_desde: '',
-      fecha_hasta: '',
+      ...rangoInicialRecibosLima(),
       tipo_fecha: 'pago',
       metodo: '',
       concepto_id: null,
@@ -669,12 +694,39 @@ export class GestionRecibosComponent implements OnInit {
   }
 
   async buscar(): Promise<void> {
-    this.cargando.set(true);
+    const f = this.filtros();
     this.errorGeneral.set(null);
+
+    if (f.fecha_desde && f.fecha_hasta && f.fecha_hasta < f.fecha_desde) {
+      this.recibos.set([]);
+      this.estadoConsulta.set('filtros_invalidos');
+      this.errorGeneral.set('La fecha "Hasta" no puede ser menor que "Desde".');
+      return;
+    }
+
+    const tieneFiltroEspecifico = Boolean(
+      f.codigo.trim() || f.pagador.trim() || f.puesto.trim(),
+    );
+    if (!f.fecha_desde && !f.fecha_hasta && !tieneFiltroEspecifico) {
+      this.recibos.set([]);
+      this.estadoConsulta.set('filtros_invalidos');
+      this.errorGeneral.set(
+        'Indique un rango de fechas o un criterio específico (código RIB, comprobante, pagador o puesto) para consultar recibos antiguos.',
+      );
+      return;
+    }
+
+    this.cargando.set(true);
+    this.estadoConsulta.set('consultando');
     try {
-      this.recibos.set(await this.svc.buscarRecibos(this.filtros()));
+      const lista = await this.svc.buscarRecibos(f);
+      this.recibos.set(lista);
+      this.estadoConsulta.set(lista.length > 0 ? 'con_resultados' : 'sin_coincidencias');
     } catch (e: unknown) {
-      this.errorGeneral.set(mensajeAmigable(e, 'No se pudieron consultar los recibos.'));
+      this.recibos.set([]);
+      const err = clasificarErrorConsulta(e, 'No se pudieron consultar los recibos.');
+      this.estadoConsulta.set(err.tipo);
+      this.errorGeneral.set(err.mensaje);
     } finally {
       this.cargando.set(false);
     }
