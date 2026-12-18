@@ -56,6 +56,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
       subItems: [
         { name: 'Registrar Pago',             path: '/pagos/registrar',           pro: false },
         { name: 'Gestión de Recibos',         path: '/pagos/gestion-recibos',     pro: false },
+        { name: 'Recibos Históricos',         path: '/pagos/recibos-historicos',  pro: false },
         { name: 'Histórico Físico (Vista Previa)', path: '/pagos/historico-preview', pro: false },
         { name: 'Recaudación Tarjeta',        path: '/recaudacion',               pro: false },
         { name: 'Caja Rápida',                path: '/pagos/ingresos-internos',   pro: false },
@@ -230,8 +231,17 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
   private async aplicarCapacidadesMenu(): Promise<void> {
     try {
       const caps = await this.capSvc.cargar();
+      const ocultos = new Set<string>();
       if (!caps.gestion_recibos) {
-        const ocultos = new Set(['/pagos/gestion-recibos', '/pagos/historico-preview']);
+        ocultos.add('/pagos/gestion-recibos');
+        ocultos.add('/pagos/historico-preview');
+      }
+      if (!caps.recibos_historicos) {
+        ocultos.add('/pagos/recibos-historicos');
+      } else {
+        ocultos.add('/pagos/historico-preview');
+      }
+      if (ocultos.size > 0) {
         this.navItems = this.navItems.map(item =>
           item.subItems
             ? { ...item, subItems: item.subItems.filter(s => !ocultos.has(s.path)) }

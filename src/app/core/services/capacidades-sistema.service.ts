@@ -5,12 +5,14 @@ export interface CapacidadesBackend {
   caja_estabilizada: boolean;
   ajustes_saldo: boolean;
   gestion_recibos: boolean;
+  recibos_historicos?: boolean;
 }
 
 const CAPACIDADES_POR_DEFECTO: CapacidadesBackend = {
   caja_estabilizada: false,
   ajustes_saldo: false,
   gestion_recibos: false,
+  recibos_historicos: false,
 };
 
 @Injectable({ providedIn: 'root' })
@@ -28,6 +30,7 @@ export class CapacidadesSistemaService {
   readonly cajaEstabilizadaHabilitada = computed(() => this.estado().caja_estabilizada);
   readonly ajustesSaldoHabilitado = computed(() => this.estado().ajustes_saldo);
   readonly gestionRecibosHabilitado = computed(() => this.estado().gestion_recibos);
+  readonly recibosHistoricosHabilitado = computed(() => this.estado().recibos_historicos);
 
   esErrorFuncionAusente(err: unknown): boolean {
     const msg = (err instanceof Error ? err.message : String((err as { message?: string })?.message ?? err ?? '')).toLowerCase();
@@ -76,6 +79,7 @@ export class CapacidadesSistemaService {
       caja_estabilizada: Boolean((data as Partial<CapacidadesBackend> | null)?.caja_estabilizada),
       ajustes_saldo: Boolean((data as Partial<CapacidadesBackend> | null)?.ajustes_saldo),
       gestion_recibos: Boolean((data as Partial<CapacidadesBackend> | null)?.gestion_recibos),
+      recibos_historicos: Boolean((data as Partial<CapacidadesBackend> | null)?.recibos_historicos),
     };
     this.estado.set(parsed);
     this.cargado.set(true);
