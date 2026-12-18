@@ -61,6 +61,9 @@ describe('CuentaCorrienteDetailComponent — Reintentos e idempotencia de Nuevo 
       cargar: async () => ({ ajustes_saldo: false, gestion_recibos: false }),
       ajustesSaldo: () => false,
       gestionRecibos: () => false,
+      esErrorFuncionAusente: (err: unknown) =>
+        String((err as { code?: string })?.code ?? '') === 'PGRST202' ||
+        (err instanceof Error && err.message.includes('Could not find the function')),
     };
 
     TestBed.configureTestingModule({
@@ -211,5 +214,80 @@ describe('CuentaCorrienteDetailComponent — Reintentos e idempotencia de Nuevo 
     await comp.guardarAbono();
     const args = (svc.crearAbono as jasmine.Spy).calls.mostRecent().args;
     expect(args[2]).toBe(78);
+  });
+
+  it('degrada limpiamente en pestaña abierta si rpc_listar_ajustes_saldo desaparece tras rollback (PGRST202)', async () => {
+    const capSvc = TestBed.inject(CapacidadesSistemaService);
+    const cargarSpy = spyOn(capSvc, 'cargar').and.returnValues(
+      Promise.resolve({ caja_estabilizada: true, ajustes_saldo: true, gestion_recibos: true }),
+      Promise.resolve({ caja_estabilizada: true, ajustes_saldo: false, gestion_recibos: false }),
+    );
+    const svc = TestBed.inject(CuentaCorrienteService);
+    spyOn(svc, 'listarAjustesSaldo').and.rejectWith(
+      new Error('Could not find the function public.rpc_listar_ajustes_saldo'),
+    );
+
+    const fixture = TestBed.createComponent(CuentaCorrienteDetailComponent);
+    const comp = fixture.componentInstance;
+    comp.tab.set('ajustes');
+    await comp.ngOnInit();
+
+    expect(cargarSpy).toHaveBeenCalledWith(true);
+    expect(comp.error()).toBeNull();
+    expect(comp.detalle()?.persona?.id).toBe(36);
+    expect(comp.ajustesSaldo()).toEqual([]);
+    expect(comp.tab()).toBe('deudas');
+  });
+
+  it('calcula saldo objetivo desde importe de ajuste (+/-) y exige confirmación previa en Ajustar Saldo', async () => {
+    const fixture = TestBed.createComponent(CuentaCorrienteDetailComponent);
+    const comp = fixture.componentInstance;
+    await comp.ngOnInit();
+
+    comp.detalle.set({
+      persona: {
+        id: 36, tipo: 'inquilino', nombre: 'Negativo', dni: '00000036',
+        saldo_a_favor: -644.90, deuda_pendiente: 0, updated_at: '2026-12-18T10:00:00Z',
+      },
+      deudas: [],
+      pagos: [],
+    });
+
+    comp.abrirAjustarSaldo();
+    comp.setAjusteModo('diferencia');
+    comp.setAjusteImporte({ target: { value: '644.90' } } as unknown as Event);
+    expect(comp.ajusteForm().saldo_objetivo).toBe(0);
+    expect(comp.ajusteDiferenciaPreview()).toBe(644.90);
+
+    comp.setAjusteMotivo({ target: { value: 'Regularización autorizada por acta contable' } } as unknown as Event);
+    comp.solicitarConfirmacionAjuste();
+    expect(comp.ajusteConfirmando()).toBeTrue();
+
+    // Reversión vinculada hacia saldo negativo (-644.90) debe ser permitida en UI
+    comp.detalle.set({
+      persona: {
+        id: 36, tipo: 'inquilino', nombre: 'Regularizado', dni: '00000036',
+        saldo_a_favor: 0, deuda_pendiente: 0, updated_at: '2026-12-18T10:05:00Z',
+      },
+      deudas: [],
+      pagos: [],
+    });
+    comp.abrirRevertirAjuste({
+      id: 1,
+      tipo_pagador: 'inquilino',
+      saldo_anterior: -644.90,
+      diferencia: 644.90,
+      saldo_resultante: 0,
+      motivo: 'Regularización previa',
+      referencia: 'ACTA-012-2026',
+      pago_vinculado_id: null,
+      ajuste_revertido_id: null,
+      created_at: '2026-12-18T10:00:00Z',
+      actor: 'Admin',
+    });
+    comp.solicitarConfirmacionAjuste();
+    expect(comp.errorModal()).toBeNull();
+    expect(comp.ajusteForm().saldo_objetivo).toBe(-644.90);
+    expect(comp.ajusteConfirmando()).toBeTrue();
   });
 });

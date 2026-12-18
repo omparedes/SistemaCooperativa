@@ -29,6 +29,17 @@ export class CapacidadesSistemaService {
   readonly ajustesSaldoHabilitado = computed(() => this.estado().ajustes_saldo);
   readonly gestionRecibosHabilitado = computed(() => this.estado().gestion_recibos);
 
+  esErrorFuncionAusente(err: unknown): boolean {
+    const msg = (err instanceof Error ? err.message : String((err as { message?: string })?.message ?? err ?? '')).toLowerCase();
+    const code = String((err as { code?: string })?.code ?? '');
+    return (
+      code === 'PGRST202' ||
+      code === '42883' ||
+      msg.includes('could not find the function') ||
+      msg.includes('does not exist')
+    );
+  }
+
   async cargar(forzar = false): Promise<CapacidadesBackend> {
     if (this.cargado() && !forzar) {
       return this.estado();

@@ -909,19 +909,48 @@ type Tab = 'deudas' | 'pagos' | 'ajustes';
           }
 
           <div class="space-y-3">
-            <div>
-              <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Nuevo saldo objetivo (S/) *</label>
-              <input type="number" min="0" step="0.01"
-                     [readonly]="!!ajusteForm().ajuste_revertido_id"
-                     class="h-10 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                     [value]="ajusteForm().saldo_objetivo"
-                     (input)="setAjusteObjetivo($event)"/>
-              @if (ajusteForm().ajuste_revertido_id) {
-                <p class="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
-                  Reversión vinculada al ajuste #{{ ajusteForm().ajuste_revertido_id }} (importe inverso exacto calculado).
-                </p>
-              }
-            </div>
+            @if (!ajusteForm().ajuste_revertido_id) {
+              <div class="flex gap-2">
+                <button type="button" (click)="setAjusteModo('objetivo')"
+                        class="flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition"
+                        [class]="ajusteModo() === 'objetivo'
+                          ? 'border-amber-500 bg-amber-500 text-white'
+                          : 'border-gray-300 text-gray-600 dark:border-gray-600 dark:text-gray-300'">
+                  Saldo objetivo (S/)
+                </button>
+                <button type="button" (click)="setAjusteModo('diferencia')"
+                        class="flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition"
+                        [class]="ajusteModo() === 'diferencia'
+                          ? 'border-amber-500 bg-amber-500 text-white'
+                          : 'border-gray-300 text-gray-600 dark:border-gray-600 dark:text-gray-300'">
+                  Importe de ajuste (+/-)
+                </button>
+              </div>
+            }
+            @if (ajusteModo() === 'objetivo' || !!ajusteForm().ajuste_revertido_id) {
+              <div>
+                <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Nuevo saldo objetivo (S/) *</label>
+                <input type="number" min="0" step="0.01"
+                       [readonly]="!!ajusteForm().ajuste_revertido_id"
+                       class="h-10 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                       [value]="ajusteForm().saldo_objetivo"
+                       (input)="setAjusteObjetivo($event)"/>
+                @if (ajusteForm().ajuste_revertido_id) {
+                  <p class="mt-1 text-[11px] text-amber-600 dark:text-amber-400">
+                    Reversión vinculada al ajuste #{{ ajusteForm().ajuste_revertido_id }} (importe inverso exacto calculado).
+                  </p>
+                }
+              </div>
+            } @else {
+              <div>
+                <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Importe de ajuste (+/- S/) *</label>
+                <input type="number" step="0.01"
+                       class="h-10 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 text-sm text-gray-800 outline-none focus:border-brand-500 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                       [value]="ajusteImporteInput()"
+                       (input)="setAjusteImporte($event)"/>
+                <p class="mt-1 text-[11px] text-gray-400">Ej. +644.90 para pasar de -644.90 a 0.00, o -20.00 para reducir saldo.</p>
+              </div>
+            }
             <div>
               <label class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">Motivo / Sustento (mín. 10 caracteres) *</label>
               <textarea rows="3" placeholder="Ej. Regularización de saldo negativo histórico tras revisión de boletas…"
@@ -938,15 +967,35 @@ type Tab = 'deudas' | 'pagos' | 'ajustes';
             </div>
           </div>
 
+          @if (ajusteConfirmando()) {
+            <div class="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700/60 dark:bg-amber-900/30 dark:text-amber-200">
+              Confirme regularización administrativa: saldo actual <strong>{{ formatSoles(persona()?.saldo_a_favor ?? 0) }}</strong>
+              → nuevo saldo <strong>{{ formatSoles(ajusteForm().saldo_objetivo) }}</strong>
+              ({{ ajusteDiferenciaPreview() >= 0 ? '+' : '' }}{{ formatSoles(ajusteDiferenciaPreview()) }}).
+              No genera ingreso en Caja ni recibo RIB.
+            </div>
+          }
+
           <div class="mt-5 flex justify-end gap-2">
             <button (click)="cerrarModales()"
                     class="rounded-lg border border-gray-300 px-4 py-2 text-sm text-gray-600 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700">
               Cancelar
             </button>
-            <button (click)="guardarAjusteSaldo()" [disabled]="guardando()"
-                    class="flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-60">
-              @if (guardando()) { Guardando… } @else { Registrar Ajuste }
-            </button>
+            @if (!ajusteConfirmando()) {
+              <button (click)="solicitarConfirmacionAjuste()" [disabled]="guardando()"
+                      class="flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-60">
+                Revisar y Confirmar
+              </button>
+            } @else {
+              <button (click)="ajusteConfirmando.set(false)" [disabled]="guardando()"
+                      class="rounded-lg border border-amber-300 px-3 py-2 text-xs font-medium text-amber-800 hover:bg-amber-100 dark:border-amber-700 dark:text-amber-200">
+                Volver
+              </button>
+              <button (click)="guardarAjusteSaldo()" [disabled]="guardando()"
+                      class="flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-60">
+                @if (guardando()) { Guardando… } @else { Confirmar Ajuste }
+              </button>
+            }
           </div>
         </div>
       </div>
@@ -1012,6 +1061,9 @@ export class CuentaCorrienteDetailComponent implements OnInit {
     pago_vinculado_id: null,
   });
   readonly ajusteIdempotencyKey = signal<string | null>(null);
+  readonly ajusteModo = signal<'objetivo' | 'diferencia'>('objetivo');
+  readonly ajusteImporteInput = signal<number>(0);
+  readonly ajusteConfirmando = signal(false);
   readonly ajusteDiferenciaPreview = computed(() => {
     const actual = Number(this.persona()?.saldo_a_favor ?? 0);
     const objetivo = Number(this.ajusteForm().saldo_objetivo ?? 0);
@@ -1109,7 +1161,27 @@ export class CuentaCorrienteDetailComponent implements OnInit {
   setAjusteObjetivo(ev: Event): void {
     const raw = parseFloat((ev.target as HTMLInputElement).value);
     const v = Number.isNaN(raw) || raw < 0 ? 0 : Math.round(raw * 100) / 100;
+    const actual = Number(this.persona()?.saldo_a_favor ?? 0);
     this.ajusteForm.update(f => ({ ...f, saldo_objetivo: v }));
+    this.ajusteImporteInput.set(Math.round((v - actual) * 100) / 100);
+    this.ajusteConfirmando.set(false);
+  }
+  setAjusteModo(modo: 'objetivo' | 'diferencia'): void {
+    this.ajusteModo.set(modo);
+    this.ajusteConfirmando.set(false);
+    if (modo === 'diferencia') {
+      const actual = Number(this.persona()?.saldo_a_favor ?? 0);
+      this.ajusteImporteInput.set(Math.round((this.ajusteForm().saldo_objetivo - actual) * 100) / 100);
+    }
+  }
+  setAjusteImporte(ev: Event): void {
+    const raw = parseFloat((ev.target as HTMLInputElement).value);
+    const diff = Number.isNaN(raw) ? 0 : Math.round(raw * 100) / 100;
+    const actual = Number(this.persona()?.saldo_a_favor ?? 0);
+    const objetivo = Math.round((actual + diff) * 100) / 100;
+    this.ajusteImporteInput.set(diff);
+    this.ajusteForm.update(f => ({ ...f, saldo_objetivo: objetivo }));
+    this.ajusteConfirmando.set(false);
   }
   setAjusteMotivo(ev: Event): void {
     const v = (ev.target as HTMLTextAreaElement).value;
@@ -1143,7 +1215,19 @@ export class CuentaCorrienteDetailComponent implements OnInit {
       const d = await this.svc.obtenerDetalle(this.tipo, this.personaId);
       this.detalle.set(d);
       if (caps.ajustes_saldo) {
-        this.ajustesSaldo.set(await this.svc.listarAjustesSaldo(this.tipo, this.personaId));
+        try {
+          this.ajustesSaldo.set(await this.svc.listarAjustesSaldo(this.tipo, this.personaId));
+        } catch (errAjustes: unknown) {
+          if (this.capSvc.esErrorFuncionAusente(errAjustes)) {
+            await this.capSvc.cargar(true);
+            this.ajustesSaldo.set([]);
+            if (this.tab() === 'ajustes') {
+              this.tab.set('deudas');
+            }
+          } else {
+            throw errAjustes;
+          }
+        }
       } else {
         this.ajustesSaldo.set([]);
         if (this.tab() === 'ajustes') {
@@ -1261,6 +1345,9 @@ export class CuentaCorrienteDetailComponent implements OnInit {
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
     );
+    this.ajusteModo.set('objetivo');
+    this.ajusteImporteInput.set(Math.round(( (actual < 0 ? 0 : actual) - actual) * 100) / 100);
+    this.ajusteConfirmando.set(false);
     this.modalAjusteSaldo.set(true);
   }
 
@@ -1280,14 +1367,38 @@ export class CuentaCorrienteDetailComponent implements OnInit {
         ? crypto.randomUUID()
         : `${Date.now()}-${Math.random().toString(16).slice(2)}`,
     );
+    this.ajusteModo.set('objetivo');
+    this.ajusteImporteInput.set(Math.round((objetivo - actual) * 100) / 100);
+    this.ajusteConfirmando.set(false);
     this.modalAjusteSaldo.set(true);
   }
 
-  async guardarAjusteSaldo(): Promise<void> {
+  solicitarConfirmacionAjuste(): void {
     const p = this.persona();
     const form = this.ajusteForm();
     if (!p) return;
-    if (form.saldo_objetivo < 0) {
+    if (!form.ajuste_revertido_id && form.saldo_objetivo < 0) {
+      this.errorModal.set('El saldo resultante no puede ser negativo.');
+      return;
+    }
+    if (Math.abs(this.ajusteDiferenciaPreview()) < 0.01) {
+      this.errorModal.set('El saldo objetivo coincide con el saldo actual.');
+      return;
+    }
+    if (form.motivo.trim().length < 10) {
+      this.errorModal.set('El motivo debe tener al menos 10 caracteres.');
+      return;
+    }
+    this.errorModal.set(null);
+    this.ajusteConfirmando.set(true);
+  }
+
+  async guardarAjusteSaldo(): Promise<void> {
+    if (this.guardando()) return;
+    const p = this.persona();
+    const form = this.ajusteForm();
+    if (!p) return;
+    if (!form.ajuste_revertido_id && form.saldo_objetivo < 0) {
       this.errorModal.set('El saldo objetivo no puede ser negativo.');
       return;
     }
@@ -1316,11 +1427,21 @@ export class CuentaCorrienteDetailComponent implements OnInit {
         expectedUpdatedAt: p.updated_at,
         idempotencyKey: key,
       });
+      this.ajusteConfirmando.set(false);
       this.modalAjusteSaldo.set(false);
       await this.cargarDetalle();
       this.tab.set('ajustes');
     } catch (e: unknown) {
-      this.errorModal.set(e instanceof Error ? e.message : 'Error al registrar el ajuste');
+      const msg = e instanceof Error ? e.message : 'Error al registrar el ajuste';
+      if (msg.toLowerCase().includes('modific') || msg.toLowerCase().includes('concurrencia')) {
+        await this.cargarDetalle();
+        this.ajusteConfirmando.set(false);
+        this.errorModal.set(
+          `El saldo cambió mientras revisaba la ficha (nuevo saldo actual: ${this.formatSoles(this.persona()?.saldo_a_favor ?? 0)}). Revise la diferencia y confirme nuevamente.`,
+        );
+      } else {
+        this.errorModal.set(msg);
+      }
     } finally {
       this.guardando.set(false);
     }
