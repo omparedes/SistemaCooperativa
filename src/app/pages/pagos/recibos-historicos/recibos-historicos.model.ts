@@ -53,6 +53,8 @@ export interface ReciboHistoricoResumen {
   tipo_pagador: TipoPagadorHistorico;
   socio_id: number | null;
   inquilino_id: number | null;
+  tercero_nombre?: string | null;
+  puesto_id?: number | null;
   pagador_nombre: string | null;
   numero_puesto: string | null;
   atribucion_estado: AtribucionEstado;
@@ -63,8 +65,27 @@ export interface ReciboHistoricoResumen {
   transferencia_sin_referencia: boolean;
   pago_erp_vinculado_id: number | null;
   saldo_inicial_cubierto: boolean;
+  enlace_erp_invalido?: boolean;
   version_actual: number;
   updated_at: string;
+}
+
+export interface ListarRecibosResponse {
+  items: ReciboHistoricoResumen[];
+  total_count: number;
+}
+
+export interface CandidatoErpItem {
+  pago_id: number;
+  codigo_transaccion: string;
+  fecha_lima: string;
+  monto_total: number;
+  metodo_pago: string;
+  comprobante: string | null;
+  observacion: string | null;
+  anulado: boolean;
+  ya_vinculado?: boolean;
+  confianza: string;
 }
 
 export interface CandidatosErpResponse {
@@ -78,20 +99,13 @@ export interface CandidatosErpResponse {
     estado: EstadoReciboHistorico;
     tipo_coincidencia: string;
   }>;
-  candidatos_erp: Array<{
-    pago_id: number;
-    codigo_transaccion: string;
-    fecha_lima: string;
-    monto_total: number;
-    metodo_pago: string;
-    comprobante: string | null;
-    observacion: string | null;
-    anulado: boolean;
-    confianza: string;
-  }>;
+  candidatos_erp: CandidatoErpItem[];
 }
 
 export interface PanelAvanceResponse {
+  fecha_desde_efectiva: string | null;
+  fecha_hasta_efectiva: string | null;
+  cobertura_meta: 'EXACTA' | 'SUMA_TALONARIOS' | 'SIN_META';
   total_documentos: number;
   conciliados: number;
   reconocidos_faltantes: number;
@@ -108,25 +122,31 @@ export interface PanelAvanceResponse {
   monto_cierre_referencia: number | null;
   por_estado: Array<{ estado: EstadoReciboHistorico; cantidad: number; monto: number }>;
   por_operador: Array<{ digitado_por: string; operador_nombre: string; cantidad: number }>;
+  por_talonario?: Array<{ talonario_id: number; codigo_talonario: string; serie: string; cantidad: number }>;
+  faltantes_estado: 'SIN_TALONARIO' | 'SIN_RANGO' | 'NO_DETERMINADO_ALFANUMERICO' | 'CALCULADO';
   faltantes_numeracion: number[];
 }
 
 export interface ReporteIngresosHistoricosResponse {
+  alcance: 'CONSOLIDADO_GLOBAL' | 'TALONARIO_FISICO';
   desde: string;
   hasta: string;
-  digital_erp: { total: number; efectivo: number; transferencia: number; cantidad: number };
+  digital_erp: { total: number; efectivo: number; transferencia: number; cantidad: number; solo_saldo_favor_cnt?: number } | null;
   historico_reconocido_faltante: { total: number; efectivo: number; transferencia: number; cantidad: number };
   historico_provisional_pendiente: { total: number; cantidad: number };
+  historico_observado?: { total: number; cantidad: number };
   historico_conciliado_sin_duplicar: { total: number; cantidad: number };
-  consolidado_verificado: number;
+  conciliados_con_enlace_invalido?: number;
+  consolidado_verificado: number | null;
+  alcance_cierre_comparable?: boolean;
   monto_cierre_referencia: number | null;
   diferencia_vs_cierre: number | null;
   por_fecha: Array<{
     fecha: string;
-    digital_erp: number;
+    digital_erp: number | null;
     historico_reconocido_faltante: number;
     historico_provisional_pendiente: number;
-    consolidado_verificado: number;
+    consolidado_verificado: number | null;
   }>;
   por_concepto: Array<{
     concepto: string;
@@ -141,6 +161,8 @@ export interface PersonaCatalogoItem {
   tipo: 'socio' | 'inquilino';
   nombre: string;
   dni?: string | null;
+  estado?: string | null;
+  inactivo?: boolean;
 }
 
 export interface PuestoCatalogoItem {

@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import { AuthService } from '../../../core/services/auth.service';
 import {
   calcularResumenLineas,
+  CandidatoErpItem,
   CandidatosErpResponse,
   ConceptoCatalogoItem,
   EstadoReciboHistorico,
@@ -69,7 +70,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 Digitación Manual de Recibo Físico
               </h2>
               <span class="rounded-full bg-gray-100 px-2.5 py-0.5 font-mono text-[11px] text-gray-600 dark:bg-gray-700 dark:text-gray-300">
-                Clave idempotencia activa
+                Clave idempotencia: {{ idempotencyKey().slice(0, 8) }}...
               </span>
             </div>
 
@@ -79,10 +80,25 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               </div>
             }
 
+            @if (solicitudIncierta()) {
+              <div class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-100">
+                <span>La última solicitud quedó con respuesta incierta. Los campos están bloqueados para evitar duplicados.</span>
+                <div class="flex gap-2">
+                  <button type="button" (click)="verificarSiYaGuardado()" class="rounded border border-amber-700 px-2.5 py-1 font-semibold">
+                    Verificar si ya se guardó
+                  </button>
+                  <button type="button" (click)="guardarRecibo(true)" class="rounded bg-amber-700 px-2.5 py-1 font-semibold text-white">
+                    Reintentar con misma clave
+                  </button>
+                </div>
+              </div>
+            }
+
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Talonario / Serie *</label>
-                <select class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                <select [disabled]="bloqueadoEnvio()"
+                        class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                         [value]="talonarioId() ?? ''"
                         (change)="seleccionarTalonario($event)">
                   <option value="">-- Seleccionar --</option>
@@ -93,14 +109,14 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               </div>
               <div>
                 <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">N.° físico exacto (con ceros) *</label>
-                <input type="text" placeholder="Ej. 000145 o A-000145"
+                <input type="text" placeholder="Ej. 000145 o A-000145" [disabled]="bloqueadoEnvio()"
                        class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                        [value]="numeroFisico()"
                        (input)="numeroFisico.set(asValue($event))"/>
               </div>
               <div>
                 <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Fecha real del recibo *</label>
-                <input type="date"
+                <input type="date" [disabled]="bloqueadoEnvio()"
                        class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                        [value]="fechaRecibo()"
                        (input)="fechaRecibo.set(asValue($event))"/>
@@ -110,7 +126,8 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Tipo de pagador *</label>
-                <select class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                <select [disabled]="bloqueadoEnvio()"
+                        class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                         [value]="tipoPagador()"
                         (change)="cambiarTipoPagador(asValue($event))">
                   <option value="socio">Socio</option>
@@ -121,20 +138,25 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
 
               @if (tipoPagador() !== 'tercero') {
                 <div>
-                  <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Buscar {{ tipoPagador() }} *</label>
-                  <select class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                  <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Buscar {{ tipoPagador() }} (nombre o DNI) *</label>
+                  <input type="text" placeholder="Filtrar por nombre o DNI..." [disabled]="bloqueadoEnvio()"
+                         class="mb-1 h-8 w-full rounded border border-gray-300 bg-white px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                         [value]="busquedaPersona()"
+                         (input)="busquedaPersona.set(asValue($event))"/>
+                  <select [disabled]="bloqueadoEnvio()"
+                          class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                           [value]="personaId() ?? ''"
                           (change)="personaId.set(asNumberOrNull($event))">
-                    <option value="">-- Seleccionar --</option>
+                    <option value="">-- Seleccionar ({{ personasFiltradas().length }}) --</option>
                     @for (p of personasFiltradas(); track p.id) {
-                      <option [value]="p.id">{{ p.nombre }}</option>
+                      <option [value]="p.id">{{ p.nombre }}{{ p.dni ? ' · ' + p.dni : '' }}</option>
                     }
                   </select>
                 </div>
               } @else {
                 <div>
                   <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Nombre tercero *</label>
-                  <input type="text" placeholder="Razón social o nombre"
+                  <input type="text" placeholder="Razón social o nombre" [disabled]="bloqueadoEnvio()"
                          class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                          [value]="terceroNombre()"
                          (input)="terceroNombre.set(asValue($event))"/>
@@ -142,8 +164,9 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               }
 
               <div>
-                <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Puesto / Almacén (contexto)</label>
-                <select class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Puesto (contexto)</label>
+                <select [disabled]="bloqueadoEnvio()"
+                        class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                         [value]="puestoId() ?? ''"
                         (change)="puestoId.set(asNumberOrNull($event))">
                   <option value="">-- Sin puesto --</option>
@@ -154,11 +177,16 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               </div>
             </div>
 
+            <label class="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
+              <input type="checkbox" [checked]="mantenerPagador()" (change)="mantenerPagador.set($any($event.target).checked)"/>
+              Mantener mismo pagador/puesto para el siguiente recibo (por defecto se limpia al guardar)
+            </label>
+
             <!-- Líneas de detalle -->
             <div class="space-y-2 rounded-xl border border-gray-200 p-3 dark:border-gray-700">
               <div class="flex items-center justify-between">
                 <h3 class="text-xs font-bold text-gray-700 dark:text-gray-200">Líneas de concepto y método por línea</h3>
-                <button type="button" (click)="agregarLinea()"
+                <button type="button" (click)="agregarLinea()" [disabled]="bloqueadoEnvio()"
                         class="rounded-lg border border-brand-500 px-2.5 py-1 text-xs font-semibold text-brand-600 hover:bg-brand-50 dark:text-brand-300">
                   + Agregar línea
                 </button>
@@ -168,7 +196,8 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 <div class="grid grid-cols-1 gap-2 rounded-lg bg-gray-50 p-2.5 dark:bg-gray-800 sm:grid-cols-12">
                   <div class="sm:col-span-3">
                     <label class="mb-0.5 block text-[10px] text-gray-500">Concepto *</label>
-                    <select class="h-8 w-full rounded border border-gray-300 bg-white px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                    <select [disabled]="bloqueadoEnvio()"
+                            class="h-8 w-full rounded border border-gray-300 bg-white px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                             [value]="l.concepto_id ?? ''"
                             (change)="actualizarConceptoLinea($index, asNumberOrNull($event))">
                       <option value="">-- Otro / manual --</option>
@@ -180,11 +209,11 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                   <div class="sm:col-span-2">
                     <label class="mb-0.5 block text-[10px] text-gray-500">Año / Mes</label>
                     <div class="flex gap-1">
-                      <input type="number" min="2016" max="2030" placeholder="Año"
+                      <input type="number" min="2016" max="2030" placeholder="Año" [disabled]="bloqueadoEnvio()"
                              class="h-8 w-1/2 rounded border border-gray-300 bg-white px-1.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                              [value]="l.periodo_anio ?? ''"
                              (input)="actualizarCampoLinea($index, 'periodo_anio', asNumberOrNull($event))"/>
-                      <input type="number" min="1" max="12" placeholder="Mes"
+                      <input type="number" min="1" max="12" placeholder="Mes" [disabled]="bloqueadoEnvio()"
                              class="h-8 w-1/2 rounded border border-gray-300 bg-white px-1.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                              [value]="l.periodo_mes ?? ''"
                              (input)="actualizarCampoLinea($index, 'periodo_mes', asNumberOrNull($event))"/>
@@ -192,14 +221,15 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                   </div>
                   <div class="sm:col-span-2">
                     <label class="mb-0.5 block text-[10px] text-gray-500">Importe (S/) *</label>
-                    <input type="number" step="0.01" min="0.01"
+                    <input type="number" step="0.01" min="0.01" [disabled]="bloqueadoEnvio()"
                            class="h-8 w-full rounded border border-gray-300 bg-white px-2 text-right font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                            [value]="l.monto"
                            (input)="actualizarCampoLinea($index, 'monto', asNumberOrZero($event))"/>
                   </div>
                   <div class="sm:col-span-2">
                     <label class="mb-0.5 block text-[10px] text-gray-500">Método *</label>
-                    <select class="h-8 w-full rounded border border-gray-300 bg-white px-1.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                    <select [disabled]="bloqueadoEnvio()"
+                            class="h-8 w-full rounded border border-gray-300 bg-white px-1.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                             [value]="l.metodo_pago"
                             (change)="actualizarCampoLinea($index, 'metodo_pago', $any(asValue($event)))">
                       <option value="Efectivo">Efectivo</option>
@@ -208,15 +238,14 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                   </div>
                   <div class="sm:col-span-2">
                     <label class="mb-0.5 block text-[10px] text-gray-500">Ref. bancaria</label>
-                    <input type="text" placeholder="N.° op."
-                           [disabled]="l.metodo_pago !== 'Transferencia'"
+                    <input type="text" placeholder="N.° op." [disabled]="bloqueadoEnvio() || l.metodo_pago !== 'Transferencia'"
                            class="h-8 w-full rounded border border-gray-300 bg-white px-2 text-xs disabled:opacity-40 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                            [value]="l.referencia_bancaria ?? ''"
                            (input)="actualizarCampoLinea($index, 'referencia_bancaria', asValue($event))"/>
                   </div>
                   <div class="flex items-end justify-end sm:col-span-1">
                     @if (lineas().length > 1) {
-                      <button type="button" (click)="quitarLinea($index)"
+                      <button type="button" (click)="quitarLinea($index)" [disabled]="bloqueadoEnvio()"
                               class="h-8 rounded border border-red-300 px-2 text-xs text-red-600 hover:bg-red-50">
                         ✕
                       </button>
@@ -243,14 +272,15 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Fuente del documento *</label>
-                <input type="text"
+                <input type="text" [disabled]="bloqueadoEnvio()"
                        class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                        [value]="fuenteDocumento()"
                        (input)="fuenteDocumento.set(asValue($event))"/>
               </div>
               <div>
                 <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Estado inicial</label>
-                <select class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                <select [disabled]="bloqueadoEnvio()"
+                        class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                         [value]="estadoInicial()"
                         (change)="estadoInicial.set($any(asValue($event)))">
                   <option value="REGISTRADO_PENDIENTE">Registrado (pendiente revisión)</option>
@@ -261,7 +291,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               </div>
               <div>
                 <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Observación / Motivo anulación</label>
-                <input type="text"
+                <input type="text" [disabled]="bloqueadoEnvio()"
                        class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-3 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                        [value]="observacion()"
                        (input)="observacion.set(asValue($event))"/>
@@ -271,11 +301,11 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
             @if (auth.esAdmin()) {
               <div class="flex flex-wrap items-center gap-3 rounded-lg border border-gray-200 p-2.5 text-xs dark:border-gray-700">
                 <label class="flex items-center gap-1.5 font-medium text-gray-700 dark:text-gray-200">
-                  <input type="checkbox" [checked]="excepcionFecha()" (change)="excepcionFecha.set($any($event.target).checked)"/>
+                  <input type="checkbox" [disabled]="bloqueadoEnvio()" [checked]="excepcionFecha()" (change)="excepcionFecha.set($any($event.target).checked)"/>
                   Excepción de fecha autorizada por Administrador
                 </label>
                 @if (excepcionFecha()) {
-                  <input type="text" placeholder="Motivo de excepción de fecha (mín. 5 car.)"
+                  <input type="text" placeholder="Motivo de excepción de fecha (mín. 5 car.)" [disabled]="bloqueadoEnvio()"
                          class="h-8 flex-1 rounded border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                          [value]="excepcionMotivo()"
                          (input)="excepcionMotivo.set(asValue($event))"/>
@@ -316,7 +346,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                   <div class="rounded-lg border border-blue-200 bg-blue-50 p-2 dark:border-blue-800 dark:bg-blue-900/30">
                     <div class="font-mono font-bold">#{{ c.pago_id }} · {{ c.codigo_transaccion }}</div>
                     <div>{{ c.fecha_lima }} · S/ {{ c.monto_total | number:'1.2-2' }} · {{ c.metodo_pago }}</div>
-                    <div class="text-[11px] text-gray-600 dark:text-gray-300">{{ c.confianza }} {{ c.anulado ? '(ANULADO)' : '' }}</div>
+                    <div class="text-[11px] text-gray-600 dark:text-gray-300">{{ c.confianza }} {{ c.anulado ? '(ANULADO)' : '' }} {{ c.ya_vinculado ? '(YA VINCULADO)' : '' }}</div>
                   </div>
                 }
               </div>
@@ -328,12 +358,19 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
       <!-- TAB 2: BÚSQUEDA Y REVISIÓN -->
       @if (tabActiva() === 'revision') {
         <div class="space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-dark">
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-6">
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-7">
             <input type="date" class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                    [value]="filtroDesde()" (input)="filtroDesde.set(asValue($event))"/>
             <input type="date" class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                    [value]="filtroHasta()" (input)="filtroHasta.set(asValue($event))"/>
-            <input type="text" placeholder="N.° físico o pagador..." class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+            <select class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                    [value]="filtroTalonarioId() ?? ''" (change)="filtroTalonarioId.set(asNumberOrNull($event))">
+              <option value="">Todos los talonarios</option>
+              @for (tl of talonarios(); track tl.id) {
+                <option [value]="tl.id">{{ tl.codigo_talonario }}</option>
+              }
+            </select>
+            <input type="text" placeholder="N.° físico, pagador o puesto..." class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                    [value]="filtroTexto()" (input)="filtroTexto.set(asValue($event))"/>
             <select class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                     [value]="filtroEstado()" (change)="filtroEstado.set(asValue($event))">
@@ -351,7 +388,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               <option value="Efectivo">Efectivo</option>
               <option value="Transferencia">Transferencia</option>
             </select>
-            <button type="button" (click)="buscarRecibos()"
+            <button type="button" (click)="buscarRecibos(true)"
                     class="h-9 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700">
               Buscar
             </button>
@@ -381,12 +418,15 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                     <td class="py-2 pr-2 text-right font-mono">S/ {{ r.total_general | number:'1.2-2' }}</td>
                     <td class="py-2 pr-2">
                       <span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold dark:bg-gray-700">{{ r.estado }}</span>
+                      @if (r.enlace_erp_invalido) {
+                        <span class="ml-1 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">Enlace inválido</span>
+                      }
                     </td>
                     <td class="py-2 pr-2">{{ r.operador_nombre ?? '-' }}</td>
                     <td class="py-2 text-right">
                       <button type="button" (click)="abrirDetalle(r.id)"
                               class="rounded border border-brand-500 px-2 py-1 text-[11px] font-semibold text-brand-600 hover:bg-brand-50 dark:text-brand-300">
-                        Ver / Revisar
+                        Ver / Editar / Revisar
                       </button>
                     </td>
                   </tr>
@@ -397,6 +437,20 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 }
               </tbody>
             </table>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs text-gray-600 dark:text-gray-300">
+            <span>Total encontrados: <strong>{{ totalRecibos() }}</strong> (página {{ paginaActual() + 1 }})</span>
+            <div class="flex gap-2">
+              <button type="button" (click)="paginaAnterior()" [disabled]="paginaActual() === 0"
+                      class="rounded border border-gray-300 px-3 py-1 disabled:opacity-40 dark:border-gray-600">
+                Anterior
+              </button>
+              <button type="button" (click)="paginaSiguiente()" [disabled]="(paginaActual() + 1) * pageSize >= totalRecibos()"
+                      class="rounded border border-gray-300 px-3 py-1 disabled:opacity-40 dark:border-gray-600">
+                Siguiente
+              </button>
+            </div>
           </div>
         </div>
       }
@@ -425,7 +479,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
             </div>
             <div>
               <label class="mb-1 block text-xs text-gray-500">Mes meta (opcional)</label>
-              <input type="number" min="1" max="12" placeholder="Todos"
+              <input type="number" min="1" max="12" placeholder="Anual"
                      class="h-9 w-24 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                      [value]="panelMesMeta() ?? ''" (input)="panelMesMeta.set(asNumberOrNull($event))"/>
             </div>
@@ -448,7 +502,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 <div class="mt-1 text-xl font-bold text-gray-800 dark:text-white">{{ p.total_documentos }}</div>
               </div>
               <div class="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
-                <div class="text-xs text-gray-500">Esperado / Avance</div>
+                <div class="text-xs text-gray-500">Esperado / Avance ({{ p.cobertura_meta }})</div>
                 <div class="mt-1 text-xl font-bold text-brand-600 dark:text-brand-300">
                   @if (p.cantidad_esperada !== null) {
                     {{ p.porcentaje_captura | number:'1.2-2' }}% ({{ p.total_documentos }} / {{ p.cantidad_esperada }})
@@ -467,17 +521,22 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               </div>
             </div>
 
-            @if (p.faltantes_numeracion.length > 0) {
-              <div class="rounded-xl border border-gray-200 bg-white p-4 text-xs dark:border-gray-700 dark:bg-gray-dark">
-                <strong>Faltantes detectados en rango numérico del talonario:</strong>
+            <div class="rounded-xl border border-gray-200 bg-white p-4 text-xs dark:border-gray-700 dark:bg-gray-dark">
+              @if (p.faltantes_estado === 'CALCULADO' && p.faltantes_numeracion.length > 0) {
+                <strong>Faltantes en rango numérico:</strong>
                 <span class="ml-2 font-mono text-gray-600 dark:text-gray-300">{{ p.faltantes_numeracion.slice(0, 50).join(', ') }}</span>
-              </div>
-            }
+              } @else if (p.faltantes_estado === 'NO_DETERMINADO_ALFANUMERICO') {
+                <span class="text-amber-700 dark:text-amber-300">Faltantes por numeración: no determinados automáticamente por existir folios alfanuméricos.</span>
+              } @else if (p.faltantes_estado === 'SIN_RANGO') {
+                <span class="text-gray-500">Faltantes por numeración: rango inicial/final no configurado en el talonario.</span>
+              } @else {
+                <span class="text-gray-500">Seleccione un talonario para inspeccionar faltantes de numeración.</span>
+              }
+            </div>
           }
 
           @if (auth.esAdmin()) {
             <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <!-- Alta rápida talonario -->
               <div class="space-y-2 rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
                 <h3 class="text-xs font-bold text-gray-800 dark:text-white">Configurar Talonario Físico (Administrador)</h3>
                 <div class="grid grid-cols-2 gap-2">
@@ -485,10 +544,23 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                          [value]="nuevoTalCodigo()" (input)="nuevoTalCodigo.set(asValue($event))"/>
                   <input type="text" placeholder="Serie (ej. 001)" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                          [value]="nuevoTalSerie()" (input)="nuevoTalSerie.set(asValue($event))"/>
+                  <input type="text" placeholder="Ámbito/Libro (ej. 2026-L1)" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                         [value]="nuevoTalAmbito()" (input)="nuevoTalAmbito.set(asValue($event))"/>
+                  <select class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                          [value]="nuevoTalTipo()" (change)="nuevoTalTipo.set(asValue($event))">
+                    <option value="mixto">Mixto</option>
+                    <option value="socio">Solo Socios</option>
+                    <option value="inquilino">Solo Inquilinos</option>
+                    <option value="tercero">Solo Terceros</option>
+                  </select>
                   <input type="date" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                          [value]="nuevoTalInicio()" (input)="nuevoTalInicio.set(asValue($event))"/>
                   <input type="date" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                          [value]="nuevoTalCorte()" (input)="nuevoTalCorte.set(asValue($event))"/>
+                  <input type="number" placeholder="Rango desde (opc.)" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                         [value]="nuevoTalDesde() ?? ''" (input)="nuevoTalDesde.set(asNumberOrNull($event))"/>
+                  <input type="number" placeholder="Rango hasta (opc.)" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
+                         [value]="nuevoTalHasta() ?? ''" (input)="nuevoTalHasta.set(asNumberOrNull($event))"/>
                 </div>
                 <button type="button" (click)="crearTalonario()"
                         class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white">
@@ -496,7 +568,6 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 </button>
               </div>
 
-              <!-- Alta meta avance -->
               <div class="space-y-2 rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
                 <h3 class="text-xs font-bold text-gray-800 dark:text-white">Confirmar Meta de Avance / Cierre Referencia</h3>
                 <div class="grid grid-cols-2 gap-2">
@@ -544,33 +615,86 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
           </div>
 
           @if (reporte(); as rep) {
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-4">
+            <div class="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-200">
+              <strong>Alcance: {{ rep.alcance }}</strong> ({{ rep.desde }} al {{ rep.hasta }}). Reporte histórico auxiliar de conciliación; no constituye cierre contable oficial.
+              @if ((rep.conciliados_con_enlace_invalido ?? 0) > 0) {
+                <span class="ml-2 font-bold text-red-700">Alerta: {{ rep.conciliados_con_enlace_invalido }} conciliado(s) con pago ERP anulado/modificado.</span>
+              }
+            </div>
+
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-5">
               <div class="rounded-xl border border-gray-200 p-3 dark:border-gray-700">
-                <div class="text-xs text-gray-500">Digital ERP</div>
-                <div class="text-lg font-bold">S/ {{ rep.digital_erp.total | number:'1.2-2' }}</div>
+                <div class="text-xs text-gray-500">Digital ERP (monetario)</div>
+                <div class="text-lg font-bold">
+                  @if (rep.digital_erp !== null) { S/ {{ rep.digital_erp.total | number:'1.2-2' }} } @else { N/A por talonario }
+                </div>
               </div>
               <div class="rounded-xl border border-gray-200 p-3 dark:border-gray-700">
                 <div class="text-xs text-gray-500">Histórico Faltante Reconocido</div>
                 <div class="text-lg font-bold text-emerald-600">S/ {{ rep.historico_reconocido_faltante.total | number:'1.2-2' }}</div>
               </div>
               <div class="rounded-xl border border-gray-200 p-3 dark:border-gray-700">
+                <div class="text-xs text-gray-500">Conciliado existente (aporta 0)</div>
+                <div class="text-lg font-bold text-gray-600">S/ {{ rep.historico_conciliado_sin_duplicar.total | number:'1.2-2' }}</div>
+              </div>
+              <div class="rounded-xl border border-gray-200 p-3 dark:border-gray-700">
                 <div class="text-xs text-gray-500">Provisional Pendiente (excluido)</div>
                 <div class="text-lg font-bold text-amber-600">S/ {{ rep.historico_provisional_pendiente.total | number:'1.2-2' }}</div>
               </div>
               <div class="rounded-xl border border-gray-200 p-3 dark:border-gray-700">
-                <div class="text-xs text-gray-500">Consolidado Verificado</div>
-                <div class="text-lg font-bold text-brand-600">S/ {{ rep.consolidado_verificado | number:'1.2-2' }}</div>
+                <div class="text-xs text-gray-500">Consolidado Verificado / Cierre Ref.</div>
+                <div class="text-lg font-bold text-brand-600">
+                  @if (rep.consolidado_verificado !== null) { S/ {{ rep.consolidado_verificado | number:'1.2-2' }} } @else { - }
+                </div>
+                @if (rep.monto_cierre_referencia !== null) {
+                  <div class="text-[11px] text-gray-500">Cierre ref: S/ {{ rep.monto_cierre_referencia | number:'1.2-2' }} (Dif: S/ {{ rep.diferencia_vs_cierre | number:'1.2-2' }})</div>
+                }
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              <div class="overflow-x-auto rounded-xl border border-gray-200 p-3 dark:border-gray-700">
+                <h4 class="mb-2 text-xs font-bold">Desglose por fecha original</h4>
+                <table class="w-full text-left text-xs">
+                  <thead><tr class="border-b text-gray-500"><th>Fecha</th><th class="text-right">Digital</th><th class="text-right">Hist. Rec.</th><th class="text-right">Provisional</th><th class="text-right">Consolidado</th></tr></thead>
+                  <tbody>
+                    @for (f of rep.por_fecha; track f.fecha) {
+                      <tr class="border-b border-gray-100 dark:border-gray-800">
+                        <td>{{ f.fecha }}</td>
+                        <td class="text-right font-mono">{{ f.digital_erp !== null ? (f.digital_erp | number:'1.2-2') : '-' }}</td>
+                        <td class="text-right font-mono">{{ f.historico_reconocido_faltante | number:'1.2-2' }}</td>
+                        <td class="text-right font-mono">{{ f.historico_provisional_pendiente | number:'1.2-2' }}</td>
+                        <td class="text-right font-mono font-bold">{{ f.consolidado_verificado !== null ? (f.consolidado_verificado | number:'1.2-2') : '-' }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </div>
+              <div class="overflow-x-auto rounded-xl border border-gray-200 p-3 dark:border-gray-700">
+                <h4 class="mb-2 text-xs font-bold">Desglose por concepto (solo recibos históricos)</h4>
+                <table class="w-full text-left text-xs">
+                  <thead><tr class="border-b text-gray-500"><th>Concepto</th><th>Método</th><th class="text-right">Reconocido</th><th class="text-right">Provisional</th></tr></thead>
+                  <tbody>
+                    @for (c of rep.por_concepto; track $index) {
+                      <tr class="border-b border-gray-100 dark:border-gray-800">
+                        <td>{{ c.concepto }}</td><td>{{ c.metodo_pago }}</td>
+                        <td class="text-right font-mono">{{ c.monto_reconocido | number:'1.2-2' }}</td>
+                        <td class="text-right font-mono">{{ c.monto_provisional | number:'1.2-2' }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
               </div>
             </div>
           }
         </div>
       }
 
-      <!-- MODAL DETALLE Y REVISIÓN -->
+      <!-- MODAL DETALLE, EDICIÓN Y REVISIÓN -->
       @if (detalleActual(); as det) {
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div class="max-h-[90vh] w-full max-w-3xl space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-xl dark:bg-gray-dark">
-            <div class="flex items-center justify-between border-b border-gray-200 pb-3 dark:border-gray-700">
+          <div class="max-h-[90vh] w-full max-w-4xl space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-xl dark:bg-gray-dark">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-3 dark:border-gray-700">
               <div>
                 <p class="text-[11px] font-bold uppercase tracking-wider text-amber-700">
                   COPIA DE REGISTRO HISTÓRICO — NO ES RECIBO DIGITAL
@@ -579,7 +703,13 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                   {{ det.cabecera.serie_fisica }}-{{ det.cabecera.numero_fisico }} · {{ det.cabecera.pagador_nombre }}
                 </h3>
               </div>
-              <div class="flex gap-2">
+              <div class="flex flex-wrap gap-2">
+                @if (puedeEditarDetalle(det.cabecera)) {
+                  <button type="button" (click)="iniciarEdicionDetalle()"
+                          class="rounded-lg border border-brand-500 px-3 py-1.5 text-xs font-semibold text-brand-600">
+                    {{ modoEdicionDetalle() ? 'Cancelar edición' : 'Editar registro' }}
+                  </button>
+                }
                 <button type="button" (click)="imprimirCopiaHistorica()"
                         class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold">
                   Imprimir Copia
@@ -596,32 +726,98 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               <div>Estado: <strong>{{ det.cabecera.estado }}</strong></div>
               <div>Atribución: <strong>{{ det.cabecera.atribucion_estado }}</strong></div>
               <div>Total: <strong>S/ {{ det.cabecera.total_general | number:'1.2-2' }}</strong></div>
+              <div>Digitador: <strong>{{ det.cabecera.operador_nombre ?? '-' }}</strong></div>
+              <div>Fuente: <strong>{{ det.cabecera.fuente_documento }}</strong></div>
+              <div class="col-span-2">Evidencia: <strong>{{ det.cabecera.evidencia_conciliacion ?? '-' }}</strong></div>
             </div>
 
-            <table class="w-full text-left text-xs">
-              <thead>
-                <tr class="border-b text-gray-500">
-                  <th class="py-1">Concepto</th>
-                  <th class="py-1">Período</th>
-                  <th class="py-1">Método / Ref</th>
-                  <th class="py-1 text-right">Importe</th>
-                </tr>
-              </thead>
-              <tbody>
-                @for (l of det.detalle; track l.id) {
-                  <tr class="border-b border-gray-100 dark:border-gray-800">
-                    <td class="py-1">{{ l.concepto_descripcion }}</td>
-                    <td class="py-1">{{ l.periodo_anio || '-' }}/{{ l.periodo_mes || '-' }}</td>
-                    <td class="py-1">{{ l.metodo_pago }} {{ l.referencia_bancaria ? '(' + l.referencia_bancaria + ')' : '' }}</td>
-                    <td class="py-1 text-right font-mono">S/ {{ l.monto | number:'1.2-2' }}</td>
+            @if (det.cabecera.enlace_erp_invalido) {
+              <div class="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                Alerta: el pago ERP vinculado (#{{ det.cabecera.pago_erp_vinculado_id }}) fue anulado o modificado posteriormente. Requiere nueva revisión.
+              </div>
+            }
+
+            @if (!modoEdicionDetalle()) {
+              <table class="w-full text-left text-xs">
+                <thead>
+                  <tr class="border-b text-gray-500">
+                    <th class="py-1">Concepto</th>
+                    <th class="py-1">Período</th>
+                    <th class="py-1">Método / Ref</th>
+                    <th class="py-1 text-right">Importe</th>
                   </tr>
+                </thead>
+                <tbody>
+                  @for (l of det.detalle; track l.id) {
+                    <tr class="border-b border-gray-100 dark:border-gray-800">
+                      <td class="py-1">{{ l.concepto_descripcion }}</td>
+                      <td class="py-1">{{ l.periodo_anio || '-' }}/{{ l.periodo_mes || '-' }}</td>
+                      <td class="py-1">{{ l.metodo_pago }} {{ l.referencia_bancaria ? '(' + l.referencia_bancaria + ')' : '' }}</td>
+                      <td class="py-1 text-right font-mono">S/ {{ l.monto | number:'1.2-2' }}</td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            } @else {
+              <!-- Formulario real de edición (rpc_rh_editar_recibo con OCC y motivo) -->
+              <div class="space-y-3 rounded-xl border border-brand-200 bg-brand-50/40 p-3 dark:border-brand-800 dark:bg-gray-800">
+                <div class="text-xs font-bold text-brand-700 dark:text-brand-300">
+                  Editar recibo histórico (v{{ det.cabecera.version_actual }} · OCC activo)
+                </div>
+                <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <input type="date" class="h-8 rounded border px-2 text-xs" [value]="edFecha()" (input)="edFecha.set(asValue($event))"/>
+                  <select class="h-8 rounded border px-2 text-xs" [value]="edPuestoId() ?? ''" (change)="edPuestoId.set(asNumberOrNull($event))">
+                    <option value="">-- Sin puesto --</option>
+                    @for (pu of puestos(); track pu.id) { <option [value]="pu.id">Puesto {{ pu.codigo_puesto }}</option> }
+                  </select>
+                  <input type="text" placeholder="Fuente" class="h-8 rounded border px-2 text-xs" [value]="edFuente()" (input)="edFuente.set(asValue($event))"/>
+                </div>
+                @for (l of edLineas(); track $index) {
+                  <div class="grid grid-cols-4 gap-2 text-xs">
+                    <input type="text" class="h-8 rounded border px-2" [value]="l.concepto_descripcion" (input)="actualizarEdLinea($index, 'concepto_descripcion', asValue($event))"/>
+                    <input type="number" step="0.01" class="h-8 rounded border px-2 text-right font-mono" [value]="l.monto" (input)="actualizarEdLinea($index, 'monto', asNumberOrZero($event))"/>
+                    <select class="h-8 rounded border px-2" [value]="l.metodo_pago" (change)="actualizarEdLinea($index, 'metodo_pago', $any(asValue($event)))">
+                      <option value="Efectivo">Efectivo</option>
+                      <option value="Transferencia">Transferencia</option>
+                    </select>
+                    <input type="text" placeholder="Ref. bancaria" class="h-8 rounded border px-2" [value]="l.referencia_bancaria ?? ''" (input)="actualizarEdLinea($index, 'referencia_bancaria', asValue($event))"/>
+                  </div>
                 }
-              </tbody>
-            </table>
+                <input type="text" placeholder="Motivo obligatorio de edición (mín. 5 car.)" class="h-8 w-full rounded border px-2 text-xs"
+                       [value]="edMotivo()" (input)="edMotivo.set(asValue($event))"/>
+                <div class="flex justify-end">
+                  <button type="button" (click)="guardarEdicionDetalle()" class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white">
+                    Guardar cambios (rpc_rh_editar_recibo)
+                  </button>
+                </div>
+              </div>
+            }
 
             @if (auth.esAdmin()) {
               <div class="space-y-2 rounded-xl border border-gray-200 p-3 dark:border-gray-700">
-                <h4 class="text-xs font-bold">Revisión / Conciliación (Administrador)</h4>
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h4 class="text-xs font-bold">Revisión / Conciliación (Administrador)</h4>
+                  <button type="button" (click)="buscarCandidatosRevision(det.cabecera)"
+                          class="rounded border border-blue-500 px-2.5 py-1 text-[11px] font-semibold text-blue-600">
+                    Buscar candidatos ERP elegibles
+                  </button>
+                </div>
+
+                @if (revCandidatos().length > 0) {
+                  <div class="max-h-32 space-y-1 overflow-y-auto rounded border border-gray-200 p-2 text-[11px]">
+                    @for (c of revCandidatos(); track c.pago_id) {
+                      <div class="flex items-center justify-between gap-2 rounded bg-gray-50 px-2 py-1 dark:bg-gray-800">
+                        <span>#{{ c.pago_id }} · {{ c.codigo_transaccion }} · {{ c.fecha_lima }} · S/ {{ c.monto_total | number:'1.2-2' }} · {{ c.confianza }}</span>
+                        <button type="button" [disabled]="c.anulado || c.ya_vinculado"
+                                (click)="seleccionarCandidatoRevision(c)"
+                                class="rounded bg-blue-600 px-2 py-0.5 text-white disabled:opacity-40">
+                          Seleccionar
+                        </button>
+                      </div>
+                    }
+                  </div>
+                }
+
                 <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <select class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                           [value]="revEstado()" (change)="revEstado.set($any(asValue($event)))">
@@ -631,13 +827,17 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                     <option value="REGISTRADO_PENDIENTE">REGISTRADO_PENDIENTE</option>
                     <option value="ANULADO">ANULADO</option>
                   </select>
-                  <input type="number" placeholder="ID Pago ERP (si concilia)"
+                  <input type="number" placeholder="ID Pago ERP (si concilia)" [disabled]="revSaldoInicial()"
                          class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                          [value]="revPagoErpId() ?? ''" (input)="revPagoErpId.set(asNumberOrNull($event))"/>
-                  <input type="text" placeholder="Evidencia conciliación"
+                  <input type="text" placeholder="Evidencia conciliación (obligatoria)"
                          class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                          [value]="revEvidencia()" (input)="revEvidencia.set(asValue($event))"/>
                 </div>
+                <label class="flex items-center gap-2 text-xs">
+                  <input type="checkbox" [checked]="revSaldoInicial()" (change)="revSaldoInicial.set($any($event.target).checked)"/>
+                  Cubierto por saldo inicial / apertura (sin nuevo ingreso; exige evidencia detallada)
+                </label>
                 <input type="text" placeholder="Motivo obligatorio (mín. 5 car.)"
                        class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                        [value]="revMotivo()" (input)="revMotivo.set(asValue($event))"/>
@@ -654,7 +854,12 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               <div class="font-bold">Historial de versiones ({{ det.versiones.length }})</div>
               @for (v of det.versiones; track v.id) {
                 <div class="rounded bg-gray-50 px-2.5 py-1.5 dark:bg-gray-800">
-                  v{{ v.version_numero }} · {{ v.tipo_evento }} ({{ v.estado_anterior ?? '-' }} → {{ v.estado_nuevo }}) · {{ v.motivo }} · {{ v.actor_nombre ?? '-' }}
+                  <div>v{{ v.version_numero }} · {{ v.tipo_evento }} ({{ v.estado_anterior ?? '-' }} → {{ v.estado_nuevo }}) · {{ v.motivo }} · {{ v.actor_nombre ?? '-' }}</div>
+                  @if (v.snapshot_antes && v.snapshot_despues) {
+                    <div class="mt-0.5 font-mono text-[11px] text-gray-500">
+                      Antes: total={{ v.snapshot_antes['total_general'] }} fecha={{ v.snapshot_antes['fecha_recibo'] }} → Después: total={{ v.snapshot_despues['total_general'] }} fecha={{ v.snapshot_despues['fecha_recibo'] }}
+                    </div>
+                  }
                 </div>
               }
             </div>
@@ -680,6 +885,8 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly mensajeOk = signal<string | null>(null);
   readonly guardando = signal(false);
   readonly buscandoCand = signal(false);
+  readonly solicitudIncierta = signal(false);
+  readonly bloqueadoEnvio = computed(() => this.guardando() || this.solicitudIncierta());
 
   readonly talonarios = signal<TalonarioHistorico[]>([]);
   readonly conceptos = signal<ConceptoCatalogoItem[]>([]);
@@ -691,9 +898,11 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly numeroFisico = signal('');
   readonly fechaRecibo = signal('2026-01-02');
   readonly tipoPagador = signal<TipoPagadorHistorico>('socio');
+  readonly busquedaPersona = signal('');
   readonly personaId = signal<number | null>(null);
   readonly terceroNombre = signal('');
   readonly puestoId = signal<number | null>(null);
+  readonly mantenerPagador = signal(false);
   readonly fuenteDocumento = signal('Talonario físico');
   readonly estadoInicial = signal<EstadoReciboHistorico>('REGISTRADO_PENDIENTE');
   readonly observacion = signal('');
@@ -706,23 +915,39 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly personasFiltradas = computed(() => {
     const t = this.tipoPagador();
     if (t === 'tercero') return [];
-    return this.personas().filter(p => p.tipo === t);
+    const q = this.busquedaPersona().trim().toLowerCase();
+    return this.personas().filter(
+      p => p.tipo === t && (!q || p.nombre.toLowerCase().includes(q) || (p.dni ?? '').toLowerCase().includes(q)),
+    );
   });
 
   readonly resumenLineas = computed(() => calcularResumenLineas(this.lineas()));
 
-  // Búsqueda y revisión
+  // Búsqueda, paginación y revisión
+  readonly pageSize = 50;
+  readonly paginaActual = signal(0);
+  readonly totalRecibos = signal(0);
   readonly filtroDesde = signal('2026-01-01');
   readonly filtroHasta = signal('2026-12-31');
+  readonly filtroTalonarioId = signal<number | null>(null);
   readonly filtroTexto = signal('');
   readonly filtroEstado = signal('');
   readonly filtroMetodo = signal('');
   readonly listaRecibos = signal<ReciboHistoricoResumen[]>([]);
   readonly detalleActual = signal<Awaited<ReturnType<RecibosHistoricosService['obtenerDetalle']>> | null>(null);
+  readonly modoEdicionDetalle = signal(false);
+  readonly edFecha = signal('');
+  readonly edPuestoId = signal<number | null>(null);
+  readonly edFuente = signal('');
+  readonly edLineas = signal<LineaReciboHistorico[]>([]);
+  readonly edMotivo = signal('');
+
   readonly revEstado = signal<EstadoReciboHistorico>('RECONOCIDO_FALTANTE');
   readonly revPagoErpId = signal<number | null>(null);
+  readonly revSaldoInicial = signal(false);
   readonly revEvidencia = signal('');
   readonly revMotivo = signal('');
+  readonly revCandidatos = signal<CandidatoErpItem[]>([]);
 
   // Panel de avance y configuración
   readonly panelModoFecha = signal<'original' | 'digitacion'>('original');
@@ -731,8 +956,12 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly panel = signal<PanelAvanceResponse | null>(null);
   readonly nuevoTalCodigo = signal('');
   readonly nuevoTalSerie = signal('');
+  readonly nuevoTalAmbito = signal('2026');
+  readonly nuevoTalTipo = signal('mixto');
   readonly nuevoTalInicio = signal('2026-01-01');
   readonly nuevoTalCorte = signal('');
+  readonly nuevoTalDesde = signal<number | null>(null);
+  readonly nuevoTalHasta = signal<number | null>(null);
   readonly metaCantidad = signal(100);
   readonly metaCierre = signal<number | null>(null);
   readonly metaFuente = signal('');
@@ -743,25 +972,33 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly reporte = signal<ReporteIngresosHistoricosResponse | null>(null);
 
   async ngOnInit(): Promise<void> {
-    try {
-      const [cats, tals] = await Promise.all([this.svc.cargarCatalogos(), this.svc.listarTalonarios()]);
-      this.conceptos.set(cats.conceptos);
-      this.personas.set(cats.personas);
-      this.puestos.set(cats.puestos);
-      this.talonarios.set(tals);
-      if (tals.length > 0 && !this.talonarioId()) {
-        this.talonarioId.set(tals[0].id);
-        this.numeroFisico.set(sugerirSiguienteNumeroFisico(tals[0].ultimo_numero_fisico));
+    const [catsRes, talsRes] = await Promise.allSettled([this.svc.cargarCatalogos(), this.svc.listarTalonarios()]);
+    const errores: string[] = [];
+    if (catsRes.status === 'fulfilled') {
+      this.conceptos.set(catsRes.value.conceptos);
+      this.personas.set(catsRes.value.personas);
+      this.puestos.set(catsRes.value.puestos);
+    } else {
+      errores.push(catsRes.reason instanceof Error ? catsRes.reason.message : 'Error cargando catálogos.');
+    }
+    if (talsRes.status === 'fulfilled') {
+      this.talonarios.set(talsRes.value);
+      if (talsRes.value.length > 0 && !this.talonarioId()) {
+        this.talonarioId.set(talsRes.value[0].id);
+        this.numeroFisico.set(sugerirSiguienteNumeroFisico(talsRes.value[0].ultimo_numero_fisico));
       }
-    } catch (e) {
-      this.errorGlobal.set(e instanceof Error ? e.message : 'Error cargando catálogos históricos.');
+    } else {
+      errores.push(talsRes.reason instanceof Error ? talsRes.reason.message : 'Error cargando talonarios.');
+    }
+    if (errores.length > 0) {
+      this.errorGlobal.set(errores.join(' | '));
     }
   }
 
   cambiarTab(id: 'captura' | 'revision' | 'panel' | 'reporte'): void {
     this.tabActiva.set(id);
     this.errorGlobal.set(null);
-    if (id === 'revision' && this.listaRecibos().length === 0) void this.buscarRecibos();
+    if (id === 'revision' && this.listaRecibos().length === 0) void this.buscarRecibos(true);
     if (id === 'panel' && !this.panel()) void this.cargarPanelAvance();
     if (id === 'reporte' && !this.reporte()) void this.cargarReporte();
   }
@@ -778,6 +1015,7 @@ export class RecibosHistoricosComponent implements OnInit {
   cambiarTipoPagador(tipo: string): void {
     this.tipoPagador.set(tipo as TipoPagadorHistorico);
     this.personaId.set(null);
+    this.busquedaPersona.set('');
   }
 
   agregarLinea(): void {
@@ -822,6 +1060,23 @@ export class RecibosHistoricosComponent implements OnInit {
     }
   }
 
+  async verificarSiYaGuardado(): Promise<void> {
+    this.errorGlobal.set(null);
+    try {
+      const res = await this.svc.listarRecibos({ talonario_id: this.talonarioId(), numero: this.numeroFisico(), limit: 5, offset: 0 });
+      if (res.items.length > 0) {
+        const encontrado = res.items[0];
+        this.solicitudIncierta.set(false);
+        this.mensajeOk.set(`Confirmado en servidor: ${encontrado.serie_fisica}-${encontrado.numero_fisico} (ID #${encontrado.id}, ${encontrado.estado}).`);
+        this.reiniciarFormularioCaptura(encontrado.numero_fisico);
+      } else {
+        this.errorGlobal.set('No aparece guardado aún; puede pulsar "Reintentar con misma clave".');
+      }
+    } catch (e) {
+      this.errorGlobal.set(e instanceof Error ? e.message : 'No se pudo consultar el servidor.');
+    }
+  }
+
   async guardarRecibo(continuarSiguiente: boolean): Promise<void> {
     if (this.guardando()) return;
     this.errorGlobal.set(null);
@@ -843,7 +1098,7 @@ export class RecibosHistoricosComponent implements OnInit {
         tercero_nombre: this.tipoPagador() === 'tercero' ? this.terceroNombre() : null,
         tercero_documento: null,
         puesto_id: this.puestoId(),
-        lineas: this.lineas(),
+        lineas: this.estadoInicial() === 'ANULADO' && this.resumenLineas().total <= 0 ? [] : this.lineas(),
         fuente_documento: this.fuenteDocumento(),
         archivo_caja_fecha: this.fechaRecibo(),
         observacion: this.observacion() || null,
@@ -853,51 +1108,172 @@ export class RecibosHistoricosComponent implements OnInit {
         motivo_anulacion: this.estadoInicial() === 'ANULADO' ? this.observacion() : null,
         idempotency_key: this.idempotencyKey(),
       });
+      this.solicitudIncierta.set(false);
       this.mensajeOk.set(
         `Recibo ${res.serie_fisica}-${res.numero_fisico} guardado (ID #${res.recibo_id}, ${res.estado}, Atribución: ${res.atribucion_estado}${res.idempotente ? ', reintento idempotente' : ''}).`,
       );
       if (continuarSiguiente) {
-        this.idempotencyKey.set(this.nuevaUuid());
-        this.numeroFisico.set(sugerirSiguienteNumeroFisico(res.numero_fisico));
-        this.lineas.set([this.lineaVacia()]);
-        this.observacion.set('');
-        this.candidatos.set(null);
+        this.reiniciarFormularioCaptura(res.numero_fisico);
       }
     } catch (e) {
-      // Se conserva idempotencyKey ante error de red/respuesta incierta para evitar duplicados al reintentar
-      this.errorGlobal.set(e instanceof Error ? e.message : 'Error al guardar recibo histórico.');
+      const msg = e instanceof Error ? e.message : 'Error al guardar recibo histórico.';
+      if (/fetch|network|timeout|aborted|failed/i.test(msg)) {
+        this.solicitudIncierta.set(true);
+      }
+      this.errorGlobal.set(msg);
     } finally {
       this.guardando.set(false);
     }
   }
 
-  async buscarRecibos(): Promise<void> {
+  private reiniciarFormularioCaptura(ultimoNumero: string): void {
+    this.idempotencyKey.set(this.nuevaUuid());
+    this.numeroFisico.set(sugerirSiguienteNumeroFisico(ultimoNumero));
+    this.lineas.set([this.lineaVacia()]);
+    this.observacion.set('');
+    this.estadoInicial.set('REGISTRADO_PENDIENTE');
+    this.excepcionFecha.set(false);
+    this.excepcionMotivo.set('');
+    this.candidatos.set(null);
+    if (!this.mantenerPagador()) {
+      this.personaId.set(null);
+      this.terceroNombre.set('');
+      this.puestoId.set(null);
+      this.busquedaPersona.set('');
+    }
+  }
+
+  async buscarRecibos(resetPagina = false): Promise<void> {
     this.errorGlobal.set(null);
+    if (resetPagina) this.paginaActual.set(0);
     try {
-      const rows = await this.svc.listarRecibos({
+      const res = await this.svc.listarRecibos({
         fecha_desde: this.filtroDesde(),
         fecha_hasta: this.filtroHasta(),
+        talonario_id: this.filtroTalonarioId(),
         estado: this.filtroEstado(),
         metodo_pago: this.filtroMetodo(),
         texto: this.filtroTexto(),
+        limit: this.pageSize,
+        offset: this.paginaActual() * this.pageSize,
       });
-      this.listaRecibos.set(rows);
+      this.listaRecibos.set(res.items);
+      this.totalRecibos.set(res.total_count);
     } catch (e) {
       this.errorGlobal.set(e instanceof Error ? e.message : 'Error listando recibos.');
     }
   }
 
+  paginaAnterior(): void {
+    if (this.paginaActual() === 0) return;
+    this.paginaActual.update(p => p - 1);
+    void this.buscarRecibos(false);
+  }
+
+  paginaSiguiente(): void {
+    if ((this.paginaActual() + 1) * this.pageSize >= this.totalRecibos()) return;
+    this.paginaActual.update(p => p + 1);
+    void this.buscarRecibos(false);
+  }
+
   async abrirDetalle(id: number): Promise<void> {
     this.errorGlobal.set(null);
+    this.modoEdicionDetalle.set(false);
+    this.revCandidatos.set([]);
     try {
       const d = await this.svc.obtenerDetalle(id);
       this.detalleActual.set(d);
       this.revMotivo.set('');
       this.revEvidencia.set(d.cabecera.evidencia_conciliacion ?? '');
       this.revPagoErpId.set(d.cabecera.pago_erp_vinculado_id);
+      this.revSaldoInicial.set(Boolean(d.cabecera.saldo_inicial_cubierto));
     } catch (e) {
       this.errorGlobal.set(e instanceof Error ? e.message : 'Error abriendo detalle.');
     }
+  }
+
+  puedeEditarDetalle(cab: ReciboHistoricoResumen): boolean {
+    if (cab.estado === 'ANULADO') return false;
+    if (this.auth.esAdmin()) return true;
+    const uid = this.auth.perfil()?.id;
+    return this.auth.esCaja() && cab.digitado_por === uid && ['BORRADOR', 'REGISTRADO_PENDIENTE', 'OBSERVADO'].includes(cab.estado);
+  }
+
+  iniciarEdicionDetalle(): void {
+    const det = this.detalleActual();
+    if (!det) return;
+    const activar = !this.modoEdicionDetalle();
+    this.modoEdicionDetalle.set(activar);
+    if (activar) {
+      this.edFecha.set(det.cabecera.fecha_recibo);
+      this.edPuestoId.set(det.cabecera.puesto_id ?? null);
+      this.edFuente.set(det.cabecera.fuente_documento);
+      this.edLineas.set(det.detalle.map(d => ({ ...d })));
+      this.edMotivo.set('');
+    }
+  }
+
+  actualizarEdLinea<K extends keyof LineaReciboHistorico>(idx: number, campo: K, valor: LineaReciboHistorico[K]): void {
+    this.edLineas.update(arr => arr.map((l, i) => (i === idx ? { ...l, [campo]: valor } : l)));
+  }
+
+  async guardarEdicionDetalle(): Promise<void> {
+    const det = this.detalleActual();
+    if (!det) return;
+    this.errorGlobal.set(null);
+    try {
+      const cab = det.cabecera;
+      const res = await this.svc.editarRecibo({
+        recibo_id: cab.id,
+        fecha_recibo: this.edFecha(),
+        tipo_pagador: cab.tipo_pagador,
+        socio_id: cab.socio_id,
+        inquilino_id: cab.inquilino_id,
+        tercero_nombre: cab.tercero_nombre ?? null,
+        tercero_documento: null,
+        puesto_id: this.edPuestoId(),
+        lineas: this.edLineas(),
+        fuente_documento: this.edFuente(),
+        archivo_caja_fecha: this.edFecha(),
+        observacion: cab.observacion,
+        motivo: this.edMotivo(),
+        expected_updated_at: cab.updated_at,
+      });
+      this.modoEdicionDetalle.set(false);
+      this.mensajeOk.set(
+        `Recibo #${cab.id} actualizado a v${res.version_actual}${res.requiere_nueva_revision ? ' (devuelto a REGISTRADO_PENDIENTE para nueva revisión)' : ''}.`,
+      );
+      await this.abrirDetalle(cab.id);
+      await this.buscarRecibos(false);
+    } catch (e) {
+      this.errorGlobal.set(e instanceof Error ? e.message : 'Error guardando edición.');
+    }
+  }
+
+  async buscarCandidatosRevision(cab: ReciboHistoricoResumen): Promise<void> {
+    this.errorGlobal.set(null);
+    try {
+      const res = await this.svc.buscarCandidatosErp({
+        talonario_id: cab.talonario_id,
+        numero_fisico: cab.numero_fisico,
+        fecha_recibo: cab.fecha_recibo,
+        tipo_pagador: cab.tipo_pagador,
+        persona_id: cab.tipo_pagador === 'socio' ? cab.socio_id : cab.inquilino_id,
+        puesto_id: cab.puesto_id ?? null,
+        monto_total: cab.total_general,
+        referencia_bancaria: null,
+      });
+      this.revCandidatos.set(res.candidatos_erp);
+    } catch (e) {
+      this.errorGlobal.set(e instanceof Error ? e.message : 'Error buscando candidatos ERP.');
+    }
+  }
+
+  seleccionarCandidatoRevision(c: CandidatoErpItem): void {
+    this.revEstado.set('CONCILIADO_EXISTENTE');
+    this.revSaldoInicial.set(false);
+    this.revPagoErpId.set(c.pago_id);
+    this.revEvidencia.set(`Pago ERP ${c.codigo_transaccion} (${c.fecha_lima}, S/ ${c.monto_total})`);
   }
 
   async aplicarRevision(): Promise<void> {
@@ -909,13 +1285,13 @@ export class RecibosHistoricosComponent implements OnInit {
         recibo_id: det.cabecera.id,
         nuevo_estado: this.revEstado(),
         motivo: this.revMotivo(),
-        pago_erp_vinculado_id: this.revPagoErpId(),
-        saldo_inicial_cubierto: false,
+        pago_erp_vinculado_id: this.revSaldoInicial() ? null : this.revPagoErpId(),
+        saldo_inicial_cubierto: this.revSaldoInicial(),
         evidencia_conciliacion: this.revEvidencia() || null,
         expected_updated_at: det.cabecera.updated_at,
       });
       await this.abrirDetalle(det.cabecera.id);
-      await this.buscarRecibos();
+      await this.buscarRecibos(false);
     } catch (e) {
       this.errorGlobal.set(e instanceof Error ? e.message : 'Error aplicando revisión.');
     }
@@ -924,11 +1300,17 @@ export class RecibosHistoricosComponent implements OnInit {
   async cargarPanelAvance(): Promise<void> {
     this.errorGlobal.set(null);
     try {
+      const mes = this.panelMesMeta();
+      const desde = mes ? `2026-${String(mes).padStart(2, '0')}-01` : '2026-01-01';
+      const ultimoDia = mes ? new Date(2026, mes, 0).getDate() : 31;
+      const hasta = mes ? `2026-${String(mes).padStart(2, '0')}-${String(ultimoDia).padStart(2, '0')}` : '2026-12-31';
       const p = await this.svc.obtenerPanelAvance({
+        fecha_desde: this.panelModoFecha() === 'original' ? desde : null,
+        fecha_hasta: this.panelModoFecha() === 'original' ? hasta : null,
         modo_fecha: this.panelModoFecha(),
         talonario_id: this.panelTalonarioId(),
         anio_meta: 2026,
-        mes_meta: this.panelMesMeta(),
+        mes_meta: mes,
       });
       this.panel.set(p);
     } catch (e) {
@@ -942,12 +1324,12 @@ export class RecibosHistoricosComponent implements OnInit {
       await this.svc.guardarTalonario({
         codigo_talonario: this.nuevoTalCodigo(),
         serie: this.nuevoTalSerie(),
-        ambito_numeracion: '2026',
-        tipo_pagador_objetivo: 'mixto',
+        ambito_numeracion: this.nuevoTalAmbito() || '2026',
+        tipo_pagador_objetivo: this.nuevoTalTipo() || 'mixto',
         fecha_inicio_habilitada: this.nuevoTalInicio() || '2026-01-01',
         fecha_corte_real: this.nuevoTalCorte() || null,
-        rango_desde: null,
-        rango_hasta: null,
+        rango_desde: this.nuevoTalDesde(),
+        rango_hasta: this.nuevoTalHasta(),
         observacion: null,
       });
       this.talonarios.set(await this.svc.listarTalonarios());
@@ -989,10 +1371,23 @@ export class RecibosHistoricosComponent implements OnInit {
     const rep = this.reporte();
     if (!rep) return;
     const wb = XLSX.utils.book_new();
-    const wsFecha = XLSX.utils.json_to_sheet(rep.por_fecha);
-    const wsConcepto = XLSX.utils.json_to_sheet(rep.por_concepto);
-    XLSX.utils.book_append_sheet(wb, wsFecha, 'Consolidado_Por_Fecha');
-    XLSX.utils.book_append_sheet(wb, wsConcepto, 'Detalle_Por_Concepto');
+    const resumen = [
+      {
+        alcance: rep.alcance,
+        desde: rep.desde,
+        hasta: rep.hasta,
+        digital_erp: rep.digital_erp?.total ?? null,
+        historico_reconocido_faltante: rep.historico_reconocido_faltante.total,
+        conciliado_sin_duplicar: rep.historico_conciliado_sin_duplicar.total,
+        provisional_pendiente: rep.historico_provisional_pendiente.total,
+        consolidado_verificado: rep.consolidado_verificado,
+        monto_cierre_referencia: rep.monto_cierre_referencia,
+        diferencia_vs_cierre: rep.diferencia_vs_cierre,
+      },
+    ];
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumen), 'Resumen_Alcance');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rep.por_fecha), 'Consolidado_Por_Fecha');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rep.por_concepto), 'Historico_Por_Concepto');
     XLSX.writeFile(wb, `Reporte_Historico_${rep.desde}_${rep.hasta}.xlsx`);
   }
 

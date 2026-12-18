@@ -5,6 +5,7 @@ import {
   ConceptoCatalogoItem,
   EstadoReciboHistorico,
   LineaReciboHistorico,
+  ListarRecibosResponse,
   PanelAvanceResponse,
   PersonaCatalogoItem,
   PuestoCatalogoItem,
@@ -24,25 +25,40 @@ export class RecibosHistoricosService {
     puestos: PuestoCatalogoItem[];
   }> {
     const [cRes, sRes, iRes, pRes] = await Promise.all([
-      this.db.from('conceptos').select('id, nombre').eq('activo', true).is('deleted_at', null).order('nombre'),
-      this.db.from('socios').select('id, nombres, apellidos, dni').is('deleted_at', null).order('apellidos'),
-      this.db.from('inquilinos').select('id, nombres, apellidos, dni').is('deleted_at', null).order('apellidos'),
+      this.db.from('conceptos').select('id, nombre').is('deleted_at', null).order('nombre'),
+      this.db.from('socios').select('id, nombres, apellidos, dni, estado, deleted_at').order('apellidos'),
+      this.db.from('inquilinos').select('id, nombres, apellidos, dni, deleted_at').order('apellidos'),
       this.db.from('puestos').select('id, codigo_puesto').is('deleted_at', null).order('codigo_puesto'),
     ]);
 
+    if (cRes.error) throw new Error(`Error cargando conceptos: ${cRes.error.message}`);
+    if (sRes.error) throw new Error(`Error cargando socios: ${sRes.error.message}`);
+    if (iRes.error) throw new Error(`Error cargando inquilinos: ${iRes.error.message}`);
+    if (pRes.error) throw new Error(`Error cargando puestos: ${pRes.error.message}`);
+
     const conceptos = (cRes.data ?? []) as ConceptoCatalogoItem[];
-    const socios = ((sRes.data ?? []) as Array<{ id: number; nombres: string; apellidos: string; dni: string | null }>).map(s => ({
-      id: s.id,
-      tipo: 'socio' as const,
-      nombre: `${s.apellidos} ${s.nombres}`.trim(),
-      dni: s.dni,
-    }));
-    const inquilinos = ((iRes.data ?? []) as Array<{ id: number; nombres: string; apellidos: string; dni: string | null }>).map(i => ({
-      id: i.id,
-      tipo: 'inquilino' as const,
-      nombre: `${i.apellidos} ${i.nombres}`.trim(),
-      dni: i.dni,
-    }));
+    const socios = ((sRes.data ?? []) as Array<{ id: number; nombres: string; apellidos: string; dni: string | null; estado: string | null; deleted_at: string | null }>).map(s => {
+      const inactivo = Boolean(s.deleted_at) || (s.estado !== null && s.estado !== 'Activo');
+      return {
+        id: s.id,
+        tipo: 'socio' as const,
+        nombre: `${s.apellidos} ${s.nombres}`.trim() + (inactivo ? ` [${s.deleted_at ? 'Baja' : s.estado}]` : ''),
+        dni: s.dni,
+        estado: s.estado,
+        inactivo,
+      };
+    });
+    const inquilinos = ((iRes.data ?? []) as Array<{ id: number; nombres: string; apellidos: string; dni: string | null; deleted_at: string | null }>).map(i => {
+      const inactivo = Boolean(i.deleted_at);
+      return {
+        id: i.id,
+        tipo: 'inquilino' as const,
+        nombre: `${i.apellidos} ${i.nombres}`.trim() + (inactivo ? ' [Baja]' : ''),
+        dni: i.dni,
+        estado: inactivo ? 'Baja' : 'Activo',
+        inactivo,
+      };
+    });
     const puestos = (pRes.data ?? []) as PuestoCatalogoItem[];
 
     return { conceptos, personas: [...socios, ...inquilinos], puestos };
@@ -55,6 +71,7 @@ export class RecibosHistoricosService {
   }
 
   async guardarTalonario(payload: {
+    id?: number | null;
     codigo_talonario: string;
     serie: string;
     ambito_numeracion: string;
@@ -63,6 +80,8 @@ export class RecibosHistoricosService {
     fecha_corte_real: string | null;
     rango_desde: number | null;
     rango_hasta: number | null;
+    operador_asignado_id?: string | null;
+    activo?: boolean;
     observacion: string | null;
   }): Promise<{ ok: boolean; talonario_id: number }> {
     const { data, error } = await this.db.rpc('rpc_rh_guardar_talonario', {
@@ -74,7 +93,10 @@ export class RecibosHistoricosService {
       p_fecha_corte_real: payload.fecha_corte_real,
       p_rango_desde: payload.rango_desde,
       p_rango_hasta: payload.rango_hasta,
+      p_operador_asignado_id: payload.operador_asignado_id ?? null,
+      p_activo: payload.activo ?? true,
       p_observacion: payload.observacion,
+      p_id: payload.id ?? null,
     });
     if (error) throw new Error(error.message);
     return data as { ok: boolean; talonario_id: number };
@@ -188,6 +210,46 @@ export class RecibosHistoricosService {
     };
   }
 
+  async editarRecibo(payload: {
+    recibo_id: number;
+    fecha_recibo: string;
+    tipo_pagador: TipoPagadorHistorico;
+    socio_id: number | null;
+    inquilino_id: number | null;
+    tercero_nombre: string | null;
+    tercero_documento: string | null;
+    puesto_id: number | null;
+    lineas: LineaReciboHistorico[];
+    fuente_documento: string | null;
+    archivo_caja_fecha: string | null;
+    observacion: string | null;
+    motivo: string;
+    expected_updated_at: string;
+    excepcion_fecha?: boolean;
+    excepcion_motivo?: string | null;
+  }): Promise<{ ok: boolean; recibo_id: number; version_actual: number; estado: EstadoReciboHistorico; total_general: number; requiere_nueva_revision: boolean }> {
+    const { data, error } = await this.db.rpc('rpc_rh_editar_recibo', {
+      p_recibo_id: payload.recibo_id,
+      p_fecha_recibo: payload.fecha_recibo,
+      p_tipo_pagador: payload.tipo_pagador,
+      p_socio_id: payload.socio_id,
+      p_inquilino_id: payload.inquilino_id,
+      p_tercero_nombre: payload.tercero_nombre,
+      p_tercero_documento: payload.tercero_documento,
+      p_puesto_id: payload.puesto_id,
+      p_lineas: payload.lineas,
+      p_fuente_documento: payload.fuente_documento,
+      p_archivo_caja_fecha: payload.archivo_caja_fecha,
+      p_observacion: payload.observacion,
+      p_motivo: payload.motivo,
+      p_expected_updated_at: payload.expected_updated_at,
+      p_excepcion_fecha: payload.excepcion_fecha ?? false,
+      p_excepcion_motivo: payload.excepcion_motivo ?? null,
+    });
+    if (error) throw new Error(error.message);
+    return data as { ok: boolean; recibo_id: number; version_actual: number; estado: EstadoReciboHistorico; total_general: number; requiere_nueva_revision: boolean };
+  }
+
   async listarRecibos(filtros: {
     fecha_desde?: string | null;
     fecha_hasta?: string | null;
@@ -197,7 +259,9 @@ export class RecibosHistoricosService {
     tipo_pagador?: string | null;
     metodo_pago?: string | null;
     texto?: string | null;
-  }): Promise<ReciboHistoricoResumen[]> {
+    limit?: number;
+    offset?: number;
+  }): Promise<ListarRecibosResponse> {
     const { data, error } = await this.db.rpc('rpc_rh_listar_recibos', {
       p_fecha_desde: filtros.fecha_desde || null,
       p_fecha_hasta: filtros.fecha_hasta || null,
@@ -207,23 +271,50 @@ export class RecibosHistoricosService {
       p_tipo_pagador: filtros.tipo_pagador || null,
       p_metodo_pago: filtros.metodo_pago || null,
       p_texto: filtros.texto || null,
-      p_limit: 200,
+      p_limit: filtros.limit ?? 50,
+      p_offset: filtros.offset ?? 0,
     });
     if (error) throw new Error(error.message);
-    return (data ?? []) as ReciboHistoricoResumen[];
+    const parsed = data as ListarRecibosResponse | null;
+    return {
+      items: parsed?.items ?? [],
+      total_count: Number(parsed?.total_count ?? 0),
+    };
   }
 
   async obtenerDetalle(reciboId: number): Promise<{
     cabecera: ReciboHistoricoResumen & { fuente_documento: string; observacion: string | null; evidencia_conciliacion: string | null };
     detalle: Array<LineaReciboHistorico & { id: number; linea_numero: number }>;
-    versiones: Array<{ id: number; version_numero: number; tipo_evento: string; estado_anterior: string | null; estado_nuevo: string; motivo: string | null; actor_nombre: string | null; created_at: string }>;
+    versiones: Array<{
+      id: number;
+      version_numero: number;
+      tipo_evento: string;
+      estado_anterior: string | null;
+      estado_nuevo: string;
+      motivo: string | null;
+      snapshot_antes: Record<string, unknown> | null;
+      snapshot_despues: Record<string, unknown> | null;
+      actor_nombre: string | null;
+      created_at: string;
+    }>;
   }> {
     const { data, error } = await this.db.rpc('rpc_rh_obtener_detalle', { p_recibo_id: reciboId });
     if (error) throw new Error(error.message);
     return data as {
       cabecera: ReciboHistoricoResumen & { fuente_documento: string; observacion: string | null; evidencia_conciliacion: string | null };
       detalle: Array<LineaReciboHistorico & { id: number; linea_numero: number }>;
-      versiones: Array<{ id: number; version_numero: number; tipo_evento: string; estado_anterior: string | null; estado_nuevo: string; motivo: string | null; actor_nombre: string | null; created_at: string }>;
+      versiones: Array<{
+        id: number;
+        version_numero: number;
+        tipo_evento: string;
+        estado_anterior: string | null;
+        estado_nuevo: string;
+        motivo: string | null;
+        snapshot_antes: Record<string, unknown> | null;
+        snapshot_despues: Record<string, unknown> | null;
+        actor_nombre: string | null;
+        created_at: string;
+      }>;
     };
   }
 
