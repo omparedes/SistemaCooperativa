@@ -192,8 +192,8 @@ describe('FIN-002A.1 Recibos Históricos (capacidades, catálogos, edición y he
       fecha_corte_real: null,
       rango_desde: 34101,
       rango_hasta: 34200,
-      operador_asignado_id: null,
-      operador_asignado_nombre: null,
+      operador_asignado_id: 'op-uuid-123',
+      operador_asignado_nombre: 'Digitador 1',
       activo: true,
       observacion: null,
       total_registrados: 0,
@@ -243,8 +243,8 @@ describe('FIN-002A.1 Recibos Históricos (capacidades, catálogos, edición y he
       fecha_corte_real: '2026-10-31',
       rango_desde: 34101,
       rango_hasta: 34200,
-      operador_asignado_id: null,
-      operador_asignado_nombre: null,
+      operador_asignado_id: 'op-uuid-123',
+      operador_asignado_nombre: 'Digitador 1',
       activo: true,
       observacion: 'Talonario 1',
       total_registrados: 1,
@@ -258,6 +258,7 @@ describe('FIN-002A.1 Recibos Históricos (capacidades, catálogos, edición y he
       id: 10,
       codigo_talonario: 'SOC-034101-034200',
       fecha_corte_real: '2026-10-31',
+      operador_asignado_id: 'op-uuid-123',
     }));
     expect(comp.editandoTalonarioId()).toBeNull();
   });

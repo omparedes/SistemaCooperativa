@@ -5,8 +5,7 @@
 
 DROP FUNCTION IF EXISTS public.fn_rh_validar_folio_en_talonario(bigint, text, bigint);
 DROP FUNCTION IF EXISTS public.fn_rh_extraer_folio_numerico(text);
-DROP INDEX IF EXISTS public.idx_pagos_fecha_pago_id_desc;
-DROP INDEX IF EXISTS public.idx_pagos_created_at_id_desc;
+-- Nota R3: No se eliminan índices sobre public.pagos en rollback para preservar índices preexistentes o creados con CONCURRENTLY.
 
 -- Restaurar rpc_buscar_recibos de 00104
 CREATE OR REPLACE FUNCTION public.rpc_buscar_recibos(

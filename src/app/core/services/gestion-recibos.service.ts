@@ -133,6 +133,14 @@ interface RawDetalleCcDeuda {
 export class GestionRecibosService {
   private readonly db = inject(SUPABASE_CLIENT);
 
+  private crearErrorRpc(error: { message: string; code?: string; details?: string; hint?: string }): Error {
+    return Object.assign(new Error(error.message), {
+      code: error.code,
+      details: error.details,
+      hint: error.hint,
+    });
+  }
+
   async listarConceptos(): Promise<ConceptoOpcion[]> {
     const { data, error } = await this.db
       .from('conceptos')
@@ -140,7 +148,7 @@ export class GestionRecibosService {
       .is('deleted_at', null)
       .eq('activo', true)
       .order('nombre');
-    if (error) throw new Error(error.message);
+    if (error) throw this.crearErrorRpc(error);
     return (data ?? []) as unknown as ConceptoOpcion[];
   }
 
@@ -157,7 +165,7 @@ export class GestionRecibosService {
       p_estado:      filtros.estado,
       p_limit:       filtros.limit ?? 100,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw this.crearErrorRpc(error);
 
     const rows = (data ?? []) as unknown as ReciboEmitidoItem[];
     return rows.map(r => ({
@@ -183,7 +191,7 @@ export class GestionRecibosService {
     const { data, error } = await this.db.rpc('rpc_obtener_historial_recibo', {
       p_pago_id: pagoId,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw this.crearErrorRpc(error);
     return (data ?? []) as unknown as ReciboHistorialEvento[];
   }
 
@@ -197,7 +205,7 @@ export class GestionRecibosService {
       p_formato: formato,
       p_motivo:  motivo.trim() || 'Reimpresión de copia solicitada en caja',
     });
-    if (error) throw new Error(error.message);
+    if (error) throw this.crearErrorRpc(error);
     return data as unknown as {
       ok: boolean;
       historial_id: number;

@@ -1,19 +1,13 @@
 -- =============================================================================
 -- FIN-002A.2: Optimización de buscador de recibos emitidos y control de talonarios
 -- NO modifica 00101–00105 ya desplegadas en producción.
+-- Nota operativa: Los índices sobre public.pagos se crean aparte sin bloqueo
+-- mediante 00106_indexes_concurrently.sql (CREATE INDEX CONCURRENTLY).
 -- =============================================================================
+SET lock_timeout = '5s';
 
 -- -----------------------------------------------------------------------------
--- 1. Índices de apoyo para Gestión de Recibos Emitidos (sin bloqueo de escritura)
--- -----------------------------------------------------------------------------
-CREATE INDEX IF NOT EXISTS idx_pagos_fecha_pago_id_desc
-  ON public.pagos (fecha_pago DESC, id DESC);
-
-CREATE INDEX IF NOT EXISTS idx_pagos_created_at_id_desc
-  ON public.pagos (created_at DESC, id DESC);
-
--- -----------------------------------------------------------------------------
--- 2. Frente A: Optimización de public.rpc_buscar_recibos (CTE con LIMIT previo)
+-- 1. Frente A: Optimización de public.rpc_buscar_recibos (CTE con LIMIT previo)
 -- -----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.rpc_buscar_recibos(
   p_codigo      text    DEFAULT NULL,
@@ -432,6 +426,20 @@ BEGIN
     RAISE EXCEPTION 'El rango final no puede ser menor que el inicial.';
   END IF;
 
+  -- Serializar configuraciones concurrentes sobre la misma serie documental
+  PERFORM pg_advisory_xact_lock(hashtext('rh_tal_serie:' || v_serie_norm));
+
+  IF p_id IS NOT NULL THEN
+    SELECT * INTO v_prev
+    FROM public.recibos_historicos_talonarios t
+    WHERE t.id = p_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+      RAISE EXCEPTION 'Talonario #% no encontrado.', p_id;
+    END IF;
+  END IF;
+
   -- Validar superposición de rangos en la misma secuencia documental (serie + tipo pagador compatible)
   IF coalesce(p_activo, true) IS TRUE AND p_rango_desde IS NOT NULL AND p_rango_hasta IS NOT NULL THEN
     SELECT t.id, t.codigo_talonario, t.rango_desde, t.rango_hasta
@@ -472,19 +480,35 @@ BEGIN
     )
     RETURNING id INTO v_id;
   ELSE
-    SELECT * INTO v_prev
-    FROM public.recibos_historicos_talonarios t
-    WHERE t.id = p_id
-    FOR UPDATE;
-
-    IF NOT FOUND THEN
-      RAISE EXCEPTION 'Talonario #% no encontrado.', p_id;
-    END IF;
-
     IF EXISTS (SELECT 1 FROM public.recibos_historicos rh WHERE rh.talonario_id = p_id) THEN
       IF v_serie_norm IS DISTINCT FROM v_prev.serie
          OR v_ambito IS DISTINCT FROM v_prev.ambito_numeracion THEN
         RAISE EXCEPTION 'No se puede cambiar serie ni ámbito de un talonario que ya tiene recibos capturados.';
+      END IF;
+
+      -- Impedir cambio de tipo de pagador si existen recibos capturados incompatibles
+      IF v_tipo_obj <> 'mixto' AND EXISTS (
+        SELECT 1 FROM public.recibos_historicos rh
+        WHERE rh.talonario_id = p_id AND rh.tipo_pagador <> v_tipo_obj
+      ) THEN
+        RAISE EXCEPTION 'No se puede cambiar el tipo objetivo a % porque el talonario ya tiene recibos de otro tipo de pagador.', v_tipo_obj;
+      END IF;
+
+      -- Impedir cambio de fechas habilitadas si deja fuera recibos sin excepción autorizada (preserva excepciones auditadas)
+      SELECT rh.numero_fisico, rh.fecha_recibo
+      INTO v_fuera
+      FROM public.recibos_historicos rh
+      WHERE rh.talonario_id = p_id
+        AND coalesce(rh.excepcion_fecha, false) IS FALSE
+        AND (
+          rh.fecha_recibo < v_fecha_ini
+          OR (p_fecha_corte_real IS NOT NULL AND rh.fecha_recibo > p_fecha_corte_real)
+        )
+      LIMIT 1;
+
+      IF FOUND THEN
+        RAISE EXCEPTION 'No se puede ajustar el período del talonario: el recibo "%" (%) sin excepción de fecha quedaría fuera de % – %.',
+          v_fuera.numero_fisico, v_fuera.fecha_recibo, v_fecha_ini, coalesce(p_fecha_corte_real::text, 'sin corte');
       END IF;
 
       -- No permitir achicar el rango dejando recibos capturados fuera
@@ -672,6 +696,9 @@ BEGIN
     RAISE EXCEPTION 'El número físico del recibo es obligatorio.';
   END IF;
   v_num_norm := public.fn_rh_normalizar_numero(p_numero_fisico);
+
+  -- Bloqueo compartido sobre el talonario para serializar limpiamente contra edición de configuración (sin bloquear otros digitadores)
+  PERFORM 1 FROM public.recibos_historicos_talonarios t WHERE t.id = p_talonario_id FOR SHARE;
 
   v_talonario := public.fn_rh_validar_fecha_talonario(p_talonario_id, p_fecha_recibo, v_rol, p_excepcion_fecha, p_excepcion_motivo);
   IF NOT v_talonario.activo THEN
@@ -983,6 +1010,8 @@ BEGIN
       RAISE EXCEPTION 'Acceso denegado: Caja solo puede editar borradores o pendientes propios.';
     END IF;
   END IF;
+
+  PERFORM 1 FROM public.recibos_historicos_talonarios t WHERE t.id = v_rec.talonario_id FOR SHARE;
 
   v_talonario := public.fn_rh_validar_fecha_talonario(v_rec.talonario_id, p_fecha_recibo, v_rol, p_excepcion_fecha, p_excepcion_motivo);
   IF p_tipo_pagador NOT IN ('socio', 'inquilino', 'tercero') THEN

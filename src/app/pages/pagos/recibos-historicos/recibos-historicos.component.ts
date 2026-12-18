@@ -1066,6 +1066,7 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly nuevoTalHasta = signal<number | null>(null);
   readonly nuevoTalActivo = signal(true);
   readonly nuevoTalObservacion = signal('');
+  readonly nuevoTalOperadorId = signal<string | null>(null);
   readonly editandoTalonarioId = signal<number | null>(null);
   readonly metaCantidad = signal(100);
   readonly metaCierre = signal<number | null>(null);
@@ -1435,6 +1436,7 @@ export class RecibosHistoricosComponent implements OnInit {
     this.nuevoTalHasta.set(t.rango_hasta);
     this.nuevoTalActivo.set(t.activo);
     this.nuevoTalObservacion.set(t.observacion ?? '');
+    this.nuevoTalOperadorId.set(t.operador_asignado_id ?? null);
   }
 
   cancelarEdicionTalonario(): void {
@@ -1449,6 +1451,7 @@ export class RecibosHistoricosComponent implements OnInit {
     this.nuevoTalHasta.set(null);
     this.nuevoTalActivo.set(true);
     this.nuevoTalObservacion.set('');
+    this.nuevoTalOperadorId.set(null);
   }
 
   async crearTalonario(): Promise<void> {
@@ -1464,6 +1467,7 @@ export class RecibosHistoricosComponent implements OnInit {
         fecha_corte_real: this.nuevoTalCorte() || null,
         rango_desde: this.nuevoTalDesde(),
         rango_hasta: this.nuevoTalHasta(),
+        operador_asignado_id: this.nuevoTalOperadorId(),
         activo: this.nuevoTalActivo(),
         observacion: this.nuevoTalObservacion() || null,
       });

@@ -32,13 +32,21 @@ export function clasificarErrorConsulta(
   fallback = 'Ocurrió un error en el servidor al consultar.',
 ): { tipo: TipoErrorConsulta; mensaje: string } {
   const crudo = e instanceof Error ? e.message : String(e ?? '');
-  if (/statement timeout|57014|canceling statement due to statement timeout|timed?\s*out/i.test(crudo)) {
+  const code = typeof e === 'object' && e !== null && 'code' in e
+    ? String((e as { code?: unknown }).code ?? '')
+    : '';
+
+  if (code === '57014' || /statement timeout|57014|canceling statement due to statement timeout|timed?\s*out/i.test(crudo)) {
     return {
       tipo: 'timeout',
       mensaje: 'La consulta excedió el tiempo de espera del servidor. Acote el rango de fechas o busque por código RIB, pagador o puesto.',
     };
   }
-  if (/permission denied|row-level security|42501|acceso denegado|jwt|token.*expired|refresh_token/i.test(crudo)) {
+  if (
+    code === '42501'
+    || /^PGRST30/i.test(code)
+    || /permission denied|row-level security|42501|acceso denegado|jwt|token.*expired|refresh_token/i.test(crudo)
+  ) {
     return {
       tipo: 'error_autorizacion',
       mensaje: mensajeAmigable(e, 'Su usuario no tiene permisos o su sesión expiró.'),

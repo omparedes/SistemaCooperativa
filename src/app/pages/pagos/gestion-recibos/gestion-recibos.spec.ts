@@ -90,8 +90,11 @@ describe('GestionRecibosComponent (FIN-002A.2)', () => {
     expect(html).not.toContain('No se encontraron recibos para los filtros indicados');
   });
 
-  it('clasifica correctamente conexión y autorización', () => {
+  it('clasifica correctamente códigos PostgREST (57014, 42501), conexión y servidor', () => {
+    expect(clasificarErrorConsulta(Object.assign(new Error('Query canceled'), { code: '57014' })).tipo).toBe('timeout');
+    expect(clasificarErrorConsulta(Object.assign(new Error('Denied'), { code: '42501' })).tipo).toBe('error_autorizacion');
     expect(clasificarErrorConsulta(new Error('TypeError: Failed to fetch')).tipo).toBe('error_conexion');
     expect(clasificarErrorConsulta(new Error('permission denied for function rpc_buscar_recibos')).tipo).toBe('error_autorizacion');
+    expect(clasificarErrorConsulta(new Error('Internal server error 500')).tipo).toBe('error_servidor');
   });
 });
