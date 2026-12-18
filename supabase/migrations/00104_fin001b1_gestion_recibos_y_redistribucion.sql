@@ -99,8 +99,9 @@ SECURITY DEFINER
 SET search_path TO 'public'
 AS $function$
 DECLARE
-  v_actor uuid := auth.uid();
-  v_id    bigint;
+  v_actor         uuid := auth.uid();
+  v_id            bigint;
+  v_cierre_actual date;
 BEGIN
   IF v_actor IS NULL OR public.get_my_rol() IS DISTINCT FROM 'Administrador'
      OR NOT EXISTS (SELECT 1 FROM public.perfiles pr WHERE pr.id = v_actor AND pr.activo IS TRUE) THEN
@@ -111,6 +112,20 @@ BEGIN
   END IF;
   IF p_motivo IS NULL OR length(trim(p_motivo)) < 5 THEN
     RAISE EXCEPTION 'El motivo del cierre es obligatorio (mínimo 5 caracteres).';
+  END IF;
+
+  PERFORM pg_advisory_xact_lock(hashtext('cierres_periodo_contable'));
+
+  SELECT c.periodo_cerrado_hasta
+  INTO v_cierre_actual
+  FROM public.cierres_periodo_contable c
+  WHERE c.verificado IS TRUE
+  ORDER BY c.updated_at DESC, c.id DESC
+  LIMIT 1;
+
+  IF v_cierre_actual IS NOT NULL AND p_periodo_cerrado_hasta < v_cierre_actual THEN
+    RAISE EXCEPTION 'No se permite retroceder el cierre contable vigente (% -> %) mediante configuración ordinaria. Toda reapertura excepcional requiere un procedimiento autorizado independiente.',
+      v_cierre_actual, p_periodo_cerrado_hasta;
   END IF;
 
   PERFORM set_config('app.audit_motivo', trim(p_motivo), true);

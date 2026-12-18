@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS public.ajustes_saldo_favor (
   inquilino_id        bigint        REFERENCES public.inquilinos(id) ON DELETE RESTRICT,
   saldo_anterior      numeric(10,2) NOT NULL,
   diferencia          numeric(10,2) NOT NULL CHECK (diferencia <> 0),
-  saldo_resultante    numeric(10,2) NOT NULL CHECK (saldo_resultante >= 0),
+  saldo_resultante    numeric(10,2) NOT NULL,
   motivo              text          NOT NULL CHECK (length(trim(motivo)) >= 5),
   referencia          text,
   pago_vinculado_id   bigint        REFERENCES public.pagos(id) ON DELETE RESTRICT,
@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS public.ajustes_saldo_favor (
   idempotency_actor   uuid,
   created_at          timestamptz   NOT NULL DEFAULT now(),
   created_by          uuid          NOT NULL REFERENCES auth.users(id) ON DELETE RESTRICT,
+  CONSTRAINT chk_ajuste_saldo_resultante_valido CHECK (
+    saldo_resultante >= 0 OR ajuste_revertido_id IS NOT NULL
+  ),
   CONSTRAINT chk_ajuste_pagador_xor CHECK (
     (tipo_pagador = 'socio' AND socio_id IS NOT NULL AND inquilino_id IS NULL)
     OR
@@ -44,6 +47,35 @@ CREATE TABLE IF NOT EXISTS public.ajustes_saldo_favor (
 ALTER TABLE public.ajustes_saldo_favor
   ADD COLUMN IF NOT EXISTS idempotency_hash  text,
   ADD COLUMN IF NOT EXISTS idempotency_actor uuid;
+
+-- Compatibilidad para tablas preservadas tras rollback + reinstalación de 00103:
+-- reemplaza cualquier CHECK previo `saldo_resultante >= 0` por `chk_ajuste_saldo_resultante_valido`.
+DO $$
+DECLARE
+  v_con record;
+BEGIN
+  FOR v_con IN
+    SELECT c.conname
+    FROM pg_constraint c
+    WHERE c.conrelid = 'public.ajustes_saldo_favor'::regclass
+      AND c.contype = 'c'
+      AND pg_get_constraintdef(c.oid) ~* 'saldo_resultante\s*>=\s*0'
+      AND pg_get_constraintdef(c.oid) !~* 'ajuste_revertido_id'
+  LOOP
+    EXECUTE format('ALTER TABLE public.ajustes_saldo_favor DROP CONSTRAINT IF EXISTS %I', v_con.conname);
+  END LOOP;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint c
+    WHERE c.conrelid = 'public.ajustes_saldo_favor'::regclass
+      AND c.conname = 'chk_ajuste_saldo_resultante_valido'
+  ) THEN
+    ALTER TABLE public.ajustes_saldo_favor
+      ADD CONSTRAINT chk_ajuste_saldo_resultante_valido
+      CHECK (saldo_resultante >= 0 OR ajuste_revertido_id IS NOT NULL);
+  END IF;
+END $$;
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_ajustes_saldo_reversion_unica
   ON public.ajustes_saldo_favor (ajuste_revertido_id)
@@ -104,6 +136,7 @@ DECLARE
   v_nuevo_updated_at  timestamptz;
   v_idemp_hash        text;
   v_objetivo_inverso  numeric(10,2);
+  v_piso_permitido    numeric(10,2);
 BEGIN
   v_actor := auth.uid();
   v_rol := public.get_my_rol();
@@ -241,9 +274,14 @@ BEGIN
     END IF;
 
     v_objetivo_inverso := round(v_saldo_actual - v_ajuste_rev.diferencia, 2);
-    IF v_objetivo_inverso < 0 THEN
-      RAISE EXCEPTION 'No se puede revertir el ajuste #%: el crédito fue consumido posteriormente y la reversión dejaría saldo negativo (S/ %). Derivar a revisión.',
-        p_ajuste_revertido_id, to_char(v_objetivo_inverso, 'FM999999990.00');
+    -- Permitir resultado negativo únicamente cuando se restaura un saldo negativo previo
+    -- sin agravar esa posición por consumo posterior de crédito.
+    v_piso_permitido := LEAST(0::numeric(10,2), v_ajuste_rev.saldo_anterior);
+    IF v_objetivo_inverso < v_piso_permitido THEN
+      RAISE EXCEPTION 'No se puede revertir el ajuste #%: el crédito fue consumido posteriormente y la reversión agravaría el saldo negativo (proyectado S/ %, mínimo permitido S/ %). Derivar a revisión.',
+        p_ajuste_revertido_id,
+        to_char(v_objetivo_inverso, 'FM999999990.00'),
+        to_char(v_piso_permitido, 'FM999999990.00');
     END IF;
 
     IF round(p_saldo_objetivo, 2) <> v_objetivo_inverso THEN
