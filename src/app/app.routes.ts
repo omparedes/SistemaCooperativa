@@ -115,6 +115,13 @@ export const routes: Routes = [
         title: 'Central de Reportes | Cooperativa Primero de Mayo'
       },
       {
+        path: 'reportes/conciliacion-historica',
+        loadComponent: () => import('./pages/reportes/conciliacion-historica/conciliacion-historica.component')
+          .then(m => m.ConciliacionHistoricaComponent),
+        canActivate: [capacidadGuard('conciliacion_historica')],
+        title: 'Conciliación Histórica 2026 | Cooperativa Primero de Mayo',
+      },
+      {
         path: 'reportes/arqueo-diario',
         loadComponent: () =>
           import('./pages/reportes/arqueo-caja.component').then(m => m.ArqueoCajaComponent),

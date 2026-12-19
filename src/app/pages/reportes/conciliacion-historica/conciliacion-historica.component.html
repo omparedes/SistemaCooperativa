@@ -1,0 +1,350 @@
+<section class="conciliacion" aria-labelledby="titulo-conciliacion">
+  <header class="cabecera">
+    <div>
+      <p class="ruta">Reportes / Conciliación Histórica</p>
+      <h1 id="titulo-conciliacion">Conciliación Histórica 2026</h1>
+      <p>Seguimiento documental del ejercicio 2026 · America/Lima</p>
+    </div>
+    @if (vista() === 'panel') {
+      <div class="acciones">
+        <button type="button" (click)="cargarPanel()" [disabled]="trabajando()">Actualizar</button>
+        <button type="button" class="principal" (click)="exportar()" [disabled]="trabajando() || !panel()">Exportar Excel</button>
+      </div>
+    }
+  </header>
+
+  <nav class="pestanas" aria-label="Vistas de conciliación">
+    @for (v of vistas; track v.id) {
+      <button type="button" [attr.aria-current]="vista() === v.id ? 'page' : null"
+        [disabled]="trabajando()" (click)="cambiarVista(v.id)">{{ v.titulo }}</button>
+    }
+  </nav>
+  @if (error()) { <p class="mensaje error" role="alert">{{ error() }}</p> }
+  @if (aviso()) { <p class="mensaje exito" role="status">{{ aviso() }}</p> }
+  @if (trabajando()) { <p class="mensaje" role="status">Procesando solicitud…</p> }
+
+  <form class="filtros tarjeta" (ngSubmit)="buscar()">
+    <label>Mes
+      <select name="mes" [ngModel]="mes()" (ngModelChange)="mes.set($event)">
+        <option [ngValue]="null">Todo 2026</option>
+        @for (m of meses; track m; let i = $index) { <option [ngValue]="i + 1">{{ m }}</option> }
+      </select>
+    </label>
+    @if (vista() !== 'grupos') {
+      <label>Fuente
+        <select name="fuente" [ngModel]="fuente()" (ngModelChange)="fuente.set($event)">
+          <option value="">Todas las fuentes</option>
+          @for (f of fuentes; track f) { <option [value]="f">{{ etiqueta(f) }}</option> }
+        </select>
+      </label>
+    }
+    @if (vista() !== 'cierres') {
+      <label>Estado
+        <select name="estado" [ngModel]="estado()" (ngModelChange)="estado.set($event)">
+          <option value="">Todos los estados</option>
+          @for (e of vista() === 'grupos' ? resultados : estadosPanel(); track e) {
+            <option [value]="e">{{ etiqueta(e) }}</option>
+          }
+        </select>
+      </label>
+    }
+    @if (vista() === 'grupos') {
+      <label>Pagador<input name="pagador" [(ngModel)]="filtros.pagador" maxlength="100"></label>
+      <label>Puesto<input name="puesto" [(ngModel)]="filtros.puesto" maxlength="30"></label>
+      <label>Método<input name="metodo" [(ngModel)]="filtros.metodo" maxlength="40" placeholder="Ej. Transferencia"></label>
+      <label>Origen
+        <select name="origen" [(ngModel)]="filtros.origen">
+          <option value="">Todos los orígenes</option>
+          @for (o of origenes; track o) { <option [value]="o">{{ etiqueta(o) }}</option> }
+        </select>
+      </label>
+      <label>Confianza
+        <select name="confianza" [(ngModel)]="filtros.confianza">
+          <option value="">Todas</option>
+          @for (c of confianzas; track c) { <option [value]="c">{{ etiqueta(c) }}</option> }
+        </select>
+      </label>
+    }
+    @if (vista() !== 'panel') {
+      <button type="submit" class="principal" [disabled]="trabajando()">Buscar</button>
+    }
+  </form>
+
+  @switch (vista()) {
+    @case ('panel') {
+      @if (panel()) {
+        <article class="tarjeta">
+          <h2>Avance mensual</h2>
+          <p>La digitación compara recibos físicos registrados con los esperados. La revisión usa los recibos ya digitados.</p>
+          <div class="tabla">
+            <table>
+              <thead><tr><th>Mes</th><th>Físicos<br>digitados</th><th>Físicos<br>esperados</th><th>Físicos<br>pendientes</th>
+                <th>Digitación</th><th>Revisión</th><th>RIB<br>vigentes</th><th>RIB<br>anulados</th>
+                <th>Coincidencias<br>documentales</th><th>Diferencias<br>y pendientes</th></tr></thead>
+              <tbody>
+                @for (m of cuadro(); track m.mes) {
+                  <tr>
+                    <th scope="row"><button type="button" class="enlace" (click)="mes.set(mes() === m.mes ? null : m.mes)">
+                      {{ nombreMes(m.mes) }}</button></th>
+                    <td>{{ m.digitados }}</td><td>{{ m.esperado ?? 'No determinado' }}</td><td>{{ m.pendientes }}</td>
+                    <td>{{ m.avance_digitacion === null ? 'No determinado' : (m.avance_digitacion | number:'1.0-1') + ' %' }}</td>
+                    <td>{{ m.avance_revision === null ? 'No determinado' : (m.avance_revision | number:'1.0-1') + ' %' }}</td>
+                    <td>{{ m.ribVigentes }}</td><td>{{ m.ribAnulados }}</td><td>{{ m.contrastados }}</td><td>{{ m.observados }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </article>
+        <article class="tarjeta">
+          <h2>{{ mes() ? 'Resumen de ' + nombreMes(mes()!) : 'Resumen anual por fuente' }}</h2>
+          <p>Los importes se presentan por origen, naturaleza y moneda. Una operación puede aparecer en más de una fuente.</p>
+          <div class="tabla">
+            <table>
+              <thead><tr><th>Fuente</th><th>Origen</th><th>Naturaleza</th><th>Estado</th><th>Cantidad</th><th>Importe</th><th>Diferencias</th></tr></thead>
+              <tbody>
+                @for (f of resumen(); track f.fuente + f.origen + f.naturaleza + f.estado + f.moneda) {
+                  <tr><th scope="row">{{ etiqueta(f.fuente) }}</th><td>{{ etiqueta(f.origen) }}</td>
+                    <td>{{ etiqueta(f.naturaleza) }}</td><td>{{ etiqueta(f.estado) }}</td>
+                    <td>{{ f.cantidad }}</td><td>{{ f.moneda }} {{ f.importe | number:'1.2-2' }}</td><td>{{ f.diferencias }}</td></tr>
+                } @empty { <tr><td colspan="7">No hay registros para estos filtros.</td></tr> }
+              </tbody>
+            </table>
+          </div>
+        </article>
+        <details class="tarjeta fechas">
+          <summary>Mes efectivo, mes de digitación y período declarado</summary>
+          <p>Los períodos de las obligaciones de cada pago se muestran en el expediente.</p>
+          <div class="tabla acotada">
+            <table>
+              <thead><tr><th>Fuente</th><th>Origen</th><th>Mes efectivo</th><th>Mes de digitación</th><th>Período declarado</th><th>Cantidad</th></tr></thead>
+              <tbody>
+                @for (f of fechas(); track $index) {
+                  <tr><td>{{ etiqueta(f.fuente) }}</td><td>{{ etiqueta(f.origen) }}</td><td>{{ f.mes_efectivo.slice(0, 7) }}</td>
+                    <td>{{ f.mes_digitacion?.slice(0, 7) ?? 'No determinado' }}</td><td>{{ f.periodo ?? 'No determinado' }}</td><td>{{ f.cantidad }}</td></tr>
+                } @empty { <tr><td colspan="6">No hay fechas de digitación ni períodos declarados para estos filtros.</td></tr> }
+              </tbody>
+            </table>
+          </div>
+        </details>
+      } @else if (!trabajando()) { <p class="tarjeta">El panel no está disponible. Use Actualizar para volver a consultarlo.</p> }
+    }
+
+    @case ('diferencias') {
+      <article class="tarjeta">
+        <h2>Diferencias en cierres físicos</h2>
+        <p>La diferencia de importe es cierre original menos importe documental vigente, en PEN.</p>
+        <div class="tabla">
+          <table>
+            <thead><tr><th>Mes</th><th>Importe original PEN</th><th>Diferencia PEN</th><th>Documentos por completar</th></tr></thead>
+            <tbody>
+              @for (m of cuadro(); track m.mes) {
+                <tr><th scope="row">{{ nombreMes(m.mes) }}</th>
+                  <td>{{ m.importe_cierre === null ? 'No determinado' : (m.importe_cierre | number:'1.2-2') }}</td>
+                  <td>{{ m.diferencia_importe === null ? 'No determinada' : (m.diferencia_importe | number:'1.2-2') }}</td>
+                  <td>{{ m.diferencia_cantidad ?? 'No determinado' }}</td></tr>
+              } @empty { <tr><td colspan="4">El resumen de cierres no está disponible. Actualice el panel.</td></tr> }
+            </tbody>
+          </table>
+        </div>
+      </article>
+      @if (consultado()) {
+        <article class="tarjeta">
+          <h2>Documentos por revisar</h2>
+          <div class="tabla">
+            <table>
+              <thead><tr><th>Fuente</th><th>Referencia</th><th>Fecha efectiva</th><th>Digitación</th><th>Período</th><th>Importe</th><th>Motivo</th></tr></thead>
+              <tbody>
+                @for (d of diferencias(); track d.origen + d.id) {
+                  <tr><td>{{ etiqueta(d.fuente) }}</td><td>{{ d.referencia ?? ('Documento ' + d.id) }}</td>
+                    <td>{{ d.fecha }}</td><td>{{ d.digitacion ?? 'No determinada' }}</td><td>{{ d.periodo ?? 'No determinado' }}</td>
+                    <td>{{ d.moneda }} {{ d.importe | number:'1.2-2' }}</td><td>{{ etiqueta(d.diferencia) }}</td></tr>
+                } @empty { <tr><td colspan="7">No hay diferencias documentales que coincidan con los filtros.</td></tr> }
+              </tbody>
+            </table>
+          </div>
+        </article>
+      }
+    }
+
+    @case ('cierres') {
+      <article class="tarjeta">
+        <div class="seccion"><h2>Referencias mensuales</h2>
+          <button type="button" class="principal" (click)="nuevaReferencia()" [disabled]="trabajando()">Nueva referencia</button>
+        </div>
+        <p>Para recibos físicos en PEN, se prioriza la meta mensual global vigente de Recibos Históricos cuando contiene el dato.</p>
+        @if (consultado()) {
+          <div class="tabla">
+            <table>
+              <thead><tr><th>Mes</th><th>Tipo</th><th>Informe</th><th>Alcance</th><th>Importe original</th><th>Esperados</th><th>Versión</th></tr></thead>
+              <tbody>
+                @for (r of referencias(); track r.clave) {
+                  <tr><td>{{ nombreMes(r.mes) }}</td><td>{{ etiqueta(r.fuente) }}</td>
+                    <th scope="row"><button type="button" class="enlace" [disabled]="trabajando()" (click)="abrirReferencia(r)">{{ r.documento }}</button></th>
+                    <td>{{ r.alcance }}</td><td>{{ r.importe === null ? 'No determinado' : r.moneda + ' ' + (r.importe | number:'1.2-2') }}</td>
+                    <td>{{ r.esperado ?? 'No determinado' }}</td><td>{{ r.version }}</td></tr>
+                } @empty { <tr><td colspan="7">No hay referencias cargadas para estos filtros.</td></tr> }
+              </tbody>
+            </table>
+          </div>
+        }
+        @if (panel()?.metas?.length) {
+          <details>
+            <summary>Metas globales reutilizadas de Recibos Históricos</summary>
+            @for (m of panel()!.metas; track m.mes) {
+              @if (!mes() || mes() === m.mes) {
+                <p>{{ nombreMes(m.mes) }} · {{ m.fuente_confirmacion }} · {{ m.cantidad_esperada }} documentos ·
+                  {{ m.monto_cierre_referencia === null ? 'Importe no determinado' : 'PEN ' + (m.monto_cierre_referencia | number:'1.2-2') }}
+                  · {{ m.fecha_confirmacion }}</p>
+              }
+            }
+          </details>
+        }
+      </article>
+      @if (referencia(); as r) {
+        <article class="tarjeta">
+          <h2>{{ r.version ? 'Editar referencia mensual' : 'Nueva referencia mensual' }}</h2>
+          <form class="formulario" #formCierre="ngForm" (ngSubmit)="guardarReferencia(r)">
+            <label>Mes
+              <select name="mesCierre" [(ngModel)]="r.mes" [disabled]="r.version > 0">
+                @for (m of meses; track m; let i = $index) { <option [ngValue]="i + 1">{{ m }}</option> }
+              </select>
+            </label>
+            <label>Tipo de operación
+              <select name="fuenteCierre" [(ngModel)]="r.fuente" [disabled]="r.version > 0">
+                @for (f of fuentes; track f) { <option [value]="f">{{ etiqueta(f) }}</option> }
+              </select>
+            </label>
+            <label>Moneda
+              <select name="moneda" [(ngModel)]="r.moneda" [disabled]="r.version > 0"><option>PEN</option><option>USD</option></select>
+            </label>
+            <label>Cobertura
+              <select name="completo" [(ngModel)]="r.completo" [disabled]="r.version > 0">
+                <option [ngValue]="false">Alcance parcial</option><option [ngValue]="true">Todo el mes y tipo de fuente</option>
+              </select>
+            </label>
+            <label>Alcance del informe
+              <input name="alcance" [(ngModel)]="r.alcance" [readonly]="r.version > 0 && !r.completo" required minlength="3" maxlength="160">
+            </label>
+            <label>Fuente documental<input name="documento" [(ngModel)]="r.documento" required minlength="3" maxlength="220"></label>
+            <label>Importe original<input name="importe" [(ngModel)]="r.importe" type="number" min="0" step="0.01" placeholder="No determinado"></label>
+            <label>Cantidad esperada<input name="esperado" [(ngModel)]="r.esperado" type="number" min="0" step="1" placeholder="No determinada"></label>
+            <label class="ancho">Referencia de evidencia<input name="evidencia" [(ngModel)]="r.evidencia" required minlength="3" maxlength="1000"></label>
+            <label class="ancho">Observaciones<textarea name="observacion" [(ngModel)]="r.observacion" maxlength="2000"></textarea></label>
+            <button type="submit" class="principal" [disabled]="trabajando() || formCierre.invalid">Guardar referencia</button>
+          </form>
+          @if (historialCierre().length) {
+            <h3>Historial de la referencia</h3>
+            @for (h of historialCierre(); track h.version) {
+              <details class="registro"><summary>Versión {{ h.version }} · {{ h.registrado_at | date:'dd/MM/yyyy HH:mm':horaLima }}</summary>
+                <p>{{ h.documento }} · {{ h.alcance }} · {{ h.importe === null ? 'Importe no determinado' : h.moneda + ' ' + (h.importe | number:'1.2-2') }}
+                  · {{ h.esperado ?? 'Cantidad no determinada' }}</p>
+                <p>{{ h.evidencia }} · {{ h.observacion ?? 'Sin observaciones' }}</p><p>Responsable {{ h.actor }}</p>
+              </details>
+            }
+            <div class="paginacion">
+              <button type="button" (click)="abrirReferencia(r, paginaHistorial() - 1)" [disabled]="trabajando() || paginaHistorial() === 0">Versiones anteriores de la lista</button>
+              <button type="button" (click)="abrirReferencia(r, paginaHistorial() + 1)" [disabled]="trabajando() || !hayHistorialSiguiente()">Ver más versiones</button>
+            </div>
+          }
+        </article>
+      }
+    }
+
+    @case ('grupos') {
+      <article class="tarjeta">
+        <h2>Posibles duplicidades</h2>
+        <p>Junio tiene prioridad, seguido de enero a mayo. Las coincidencias de fecha, importe y método requieren revisión documental.</p>
+        @if (consultado()) {
+          <div class="tabla">
+            <table>
+              <thead><tr><th>Expediente</th><th>Pagos</th><th>Confianza indiciaria</th><th>Resultado</th><th>Seguimiento</th></tr></thead>
+              <tbody>
+                @for (g of grupos(); track g.grupo) {
+                  <tr><th scope="row"><button class="enlace" type="button" (click)="abrirExpediente(g.grupo)" [disabled]="trabajando()">{{ g.grupo }}</button></th>
+                    <td>{{ g.cantidad }}</td><td>{{ etiqueta(g.confianza) }}</td><td>{{ etiqueta(g.estado) }}</td>
+                    <td>{{ g.desactualizado ? 'Requiere nueva revisión' : (g.version ? 'Versión ' + g.version : 'Sin revisión') }}</td></tr>
+                } @empty { <tr><td colspan="5">No se encontraron grupos para estos filtros.</td></tr> }
+              </tbody>
+            </table>
+          </div>
+        }
+      </article>
+      @if (expediente(); as exp) {
+        <article class="tarjeta" id="expediente">
+          <h2>Expediente {{ exp.grupo }}</h2>
+          <p>{{ etiqueta(exp.confianza) }} · {{ etiqueta(exp.estado) }}</p>
+          @if (exp.motivo) { <p>{{ exp.motivo }}</p> }
+          @if (exp.desactualizado) { <p class="mensaje advertencia" role="alert">La evidencia operativa cambió después de la revisión. Examine los pagos actuales antes de registrar otra versión.</p> }
+          @for (p of exp.pagos; track p.id; let i = $index) {
+            <details class="registro" [open]="i === 0">
+              <summary>{{ p.codigo ?? ('Pago ' + p.id) }} · {{ p.pagador ?? 'Pagador no disponible' }} · {{ p.anulado ? 'Anulado' : (p.ausente ? 'No disponible' : 'Vigente') }}</summary>
+              @if (!p.ausente) {
+                <dl class="datos">
+                  <div><dt>Identidad / Puesto</dt><dd>{{ p.identidad }} / {{ p.puesto ?? 'No determinado' }}</dd></div>
+                  <div><dt>Método / Origen</dt><dd>{{ p.metodo ?? 'No determinado' }} / {{ etiqueta(p.origen) }}</dd></div>
+                <div><dt>Fecha efectiva</dt><dd>{{ fechaLima(p.fecha_efectiva) }}</dd></div>
+                <div><dt>Creado en ERP</dt><dd>{{ fechaLima(p.fecha_creacion) }}</dd></div>
+                  <div><dt>Entrada monetaria</dt><dd>{{ p.moneda }} {{ p.importe | number:'1.2-2' }}</dd></div>
+                  <div><dt>Saldo a favor aplicado</dt><dd>{{ p.saldo_aplicado === null ? 'No determinado' : (p.saldo_aplicado | number:'1.2-2') }}</dd></div>
+                  <div><dt>Excedente generado</dt><dd>{{ p.excedente === null ? 'No determinado' : (p.excedente | number:'1.2-2') }}</dd></div>
+                  <div><dt>Referencia / comprobante</dt><dd>{{ p.referencia ?? 'No registrado' }}</dd></div>
+                  <div><dt>Versión del pago</dt><dd>{{ p.version_actual ?? 'No determinada' }}</dd></div>
+                <div><dt>Anulación</dt><dd>{{ p.anulado ? fechaLima(p.anulado) : 'Vigente' }}</dd></div>
+                </dl>
+                @if (p.observacion) { <p>{{ p.observacion }}</p> }
+                <h3>Conceptos y períodos de obligación</h3>
+                <ul>
+                  @for (l of p.lineas ?? []; track l.id) {
+                    <li>{{ l.concepto ?? 'Concepto no disponible' }} · {{ l.anio ?? 'Año no indicado' }}/{{ l.mes ?? 'Mes no indicado' }}
+                      · Aplicado {{ l.importe_aplicado | number:'1.2-2' }}
+                      @if (l.anulado) { · Anulado }
+                      @if (l.version_sustituta) { · Sustituido por versión {{ l.version_sustituta }} }
+                    </li>
+                  } @empty { <li>Sin conceptos registrados.</li> }
+                </ul>
+                <h3>Vínculos y versiones del ERP</h3>
+                <ul>
+                  @for (f of p.folios ?? []; track $index) { <li>Talonario {{ f.talonario }} · Folio {{ f.serie }}-{{ f.folio }} · {{ f.fecha }} · {{ etiqueta(f.estado) }}</li> }
+                  @empty { <li>Sin folios físicos vinculados.</li> }
+                  @for (v of p.versiones ?? []; track $index) { <li>Versión {{ v.version }} · {{ etiqueta(v.evento) }} · {{ fechaLima(v.fecha) }}</li> }
+                  @for (r of p.reversiones ?? []; track $index) { <li>Pago relacionado {{ r.codigo }} · {{ r.anulado ? 'Anulado' : 'Vigente' }}</li> }
+                </ul>
+              }
+            </details>
+          }
+          <h3>Registrar revisión documental</h3>
+          <form class="formulario" #formRevision="ngForm" (ngSubmit)="guardarExpediente(exp)">
+            <label>Resultado<select name="resultado" [(ngModel)]="revision.estado">
+              @for (r of resultados; track r) { <option [value]="r">{{ etiqueta(r) }}</option> }
+            </select></label>
+            <label class="ancho">Observación<textarea name="observacion" [(ngModel)]="revision.observacion" required minlength="5" maxlength="2000"></textarea></label>
+            <label class="ancho">Referencia de evidencia<input name="evidencia" [(ngModel)]="revision.evidencia"
+              [required]="revision.estado === 'CORROBORADA'" [minlength]="revision.estado === 'CORROBORADA' ? 5 : 0" maxlength="1000"></label>
+            <button type="submit" class="principal" [disabled]="trabajando() || formRevision.invalid">Guardar revisión</button>
+          </form>
+          @if (exp.historial.length) {
+            <h3>Historial documental</h3>
+            @for (h of exp.historial; track h.version) {
+              <details class="registro">
+                <summary>Versión {{ h.version }} · {{ etiqueta(h.estado) }} · {{ h.registrado_at | date:'dd/MM/yyyy HH:mm':horaLima }}</summary>
+                <p>{{ h.observacion }} · {{ h.evidencia ?? 'Sin evidencia registrada' }}</p><p>Responsable {{ h.actor }}</p>
+              </details>
+            }
+            <div class="paginacion">
+              <button type="button" (click)="abrirExpediente(exp.grupo, paginaHistorial() - 1)" [disabled]="trabajando() || paginaHistorial() === 0">Volver a versiones recientes</button>
+              <button type="button" (click)="abrirExpediente(exp.grupo, paginaHistorial() + 1)" [disabled]="trabajando() || !hayHistorialSiguiente()">Ver más versiones</button>
+            </div>
+          }
+        </article>
+      }
+    }
+  }
+  @if (vista() !== 'panel' && consultado() && (pagina() > 0 || haySiguiente())) {
+    <div class="paginacion">
+      <button type="button" (click)="buscar(pagina() - 1)" [disabled]="trabajando() || pagina() === 0">Anterior</button>
+      <span>Página {{ pagina() + 1 }}</span>
+      <button type="button" (click)="buscar(pagina() + 1)" [disabled]="trabajando() || !haySiguiente()">Siguiente</button>
+    </div>
+  }
+</section>

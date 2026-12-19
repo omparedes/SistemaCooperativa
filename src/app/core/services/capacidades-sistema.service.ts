@@ -8,6 +8,7 @@ export interface CapacidadesBackend {
   recibos_historicos?: boolean;
   regularizacion_tarjetas?: boolean;
   operaciones_historicas?: boolean;
+  conciliacion_historica?: boolean;
 }
 
 const CAPACIDADES_POR_DEFECTO: CapacidadesBackend = {
@@ -86,6 +87,8 @@ export class CapacidadesSistemaService {
         ? { regularizacion_tarjetas: true } : {}),
       ...((data as Partial<CapacidadesBackend> | null)?.operaciones_historicas === true
         ? { operaciones_historicas: true } : {}),
+      ...((data as Partial<CapacidadesBackend> | null)?.conciliacion_historica === true
+        ? { conciliacion_historica: true } : {}),
     };
     this.estado.set(parsed);
     this.cargado.set(true);

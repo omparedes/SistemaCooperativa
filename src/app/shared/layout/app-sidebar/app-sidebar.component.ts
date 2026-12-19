@@ -237,6 +237,12 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
       const caps = await this.capSvc.cargar();
       const ocultos = new Set<string>();
       if (!caps.operaciones_historicas || !this.auth.esCaja()) ocultos.add('/pagos/operaciones-historicas');
+      if (caps.conciliacion_historica && this.auth.esAdmin()) {
+        const reportes = this.navItems.find(item => item.name === 'Reportes');
+        if (reportes?.subItems && !reportes.subItems.some(item => item.path === '/reportes/conciliacion-historica')) {
+          reportes.subItems.push({ name: 'Conciliación Histórica', path: '/reportes/conciliacion-historica', pro: false });
+        }
+      }
       if (!caps.gestion_recibos) {
         ocultos.add('/pagos/gestion-recibos');
         ocultos.add('/pagos/historico-preview');
@@ -252,8 +258,8 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
             ? { ...item, subItems: item.subItems.filter(s => !ocultos.has(s.path)) }
             : item,
         );
-        this.cdr.detectChanges();
       }
+      this.cdr.detectChanges();
     } catch {
       // Si falla por permisos/red, se mantiene la navegación estándar sin ocultar por error transitorio
     }
