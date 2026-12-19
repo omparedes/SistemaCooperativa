@@ -2,6 +2,7 @@ import { CommonModule } from '@angular/common';
 import { Component, ElementRef, QueryList, ViewChildren, ChangeDetectorRef, computed, inject, signal, OnInit, OnDestroy, ChangeDetectionStrategy } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { SidebarService } from '../../../core/services/sidebar.service';
+import { AuthService } from '../../../core/services/auth.service';
 import { CapacidadesSistemaService } from '../../../core/services/capacidades-sistema.service';
 import { NavigationEnd, Router, RouterModule } from '@angular/router';
 import { SafeHtmlPipe } from '../../pipe/safe-html.pipe';
@@ -56,6 +57,7 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
       subItems: [
         { name: 'Registrar Pago',             path: '/pagos/registrar',           pro: false },
         { name: 'Gestión de Recibos',         path: '/pagos/gestion-recibos',     pro: false },
+        { name: 'Operaciones Históricas',    path: '/pagos/operaciones-historicas', pro: false },
         { name: 'Recibos Históricos',         path: '/pagos/recibos-historicos',  pro: false },
         { name: 'Histórico Físico (Vista Previa)', path: '/pagos/historico-preview', pro: false },
         { name: 'Recaudación Tarjeta',        path: '/recaudacion',               pro: false },
@@ -228,10 +230,13 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
     this.subscription.unsubscribe();
   }
 
+  private readonly auth = inject(AuthService);
+
   private async aplicarCapacidadesMenu(): Promise<void> {
     try {
       const caps = await this.capSvc.cargar();
       const ocultos = new Set<string>();
+      if (!caps.operaciones_historicas || !this.auth.esCaja()) ocultos.add('/pagos/operaciones-historicas');
       if (!caps.gestion_recibos) {
         ocultos.add('/pagos/gestion-recibos');
         ocultos.add('/pagos/historico-preview');

@@ -1,0 +1,326 @@
+<main class="hd">
+  <header class="hd-header">
+    <div>
+      <p class="hd-context">Caja e ingresos / Archivo 2026</p>
+      <h1>Operaciones históricas</h1>
+      <p>Digitalice otros ingresos, egresos y movimientos bancarios como documentos de respaldo.</p>
+    </div>
+    <a class="hd-link" routerLink="/pagos/recibos-historicos">Ir a Recibos Históricos</a>
+  </header>
+
+  @if (error()) { <p role="alert" class="hd-error">{{ error() }}</p> }
+  @if (mensaje()) { <p role="status" class="hd-ok">{{ mensaje() }}</p> }
+  @if (catalogos(); as catalogo) {
+    <nav aria-label="Secciones de operaciones históricas" class="hd-tabs">
+      @if (catalogo.habilitado) {
+        <button type="button" [attr.aria-pressed]="panel() === 'captura'" (click)="mostrar('captura')">Captura</button>
+      }
+      <button type="button" [attr.aria-pressed]="panel() === 'revision'" (click)="mostrar('revision')">Revisión</button>
+      <button type="button" [attr.aria-pressed]="panel() === 'avance'" (click)="mostrar('avance')">Avance y reportes</button>
+    </nav>
+
+    @if (!catalogo.habilitado) { <p class="hd-note">Captura y revisión en pausa. El archivo sigue disponible para consulta.</p> }
+    @if (panel() === 'captura' && catalogo.habilitado) {
+      <section class="hd-card">
+        <div class="hd-card-title">
+          <div>
+            <h2>{{ edicion ? 'Editar documento #' + edicion.id : 'Registrar documento' }}</h2>
+            <p>El importe es informativo y queda fuera de Caja, Bancos y el resultado financiero.</p>
+          </div>
+        </div>
+        @if (incierto()) {
+          <p class="hd-note" role="status">La respuesta quedó incierta. Reintente el mismo documento con la clave original.</p>
+        }
+        <form #formulario="ngForm" (ngSubmit)="guardar()">
+          <fieldset class="hd-grid" [disabled]="ocupado() || incierto()">
+            <label>Tipo documental
+              <select name="tipo" [ngModel]="captura.tipo" (ngModelChange)="cambiarTipo($event)" [disabled]="!!edicion">
+                @for (tipo of tiposDisponibles(); track tipo.id) { <option [ngValue]="tipo.id">{{ tipo.nombre }}</option> }
+              </select>
+            </label>
+            <label>Fecha efectiva
+              <input name="fecha" type="date" min="2026-01-01" max="2026-12-31" required
+                     [ngModel]="captura.fecha" (ngModelChange)="fechaCambiada($event)">
+            </label>
+            <label>Período asociado
+              <input name="periodo" type="month" min="2026-01" max="2026-12" [(ngModel)]="captura.periodo" required>
+            </label>
+            @if (captura.tipo === 'INGRESO') {
+              <label>Clase de ingreso
+                <select name="claseIngreso" [(ngModel)]="captura.clasificacion" required>
+                  @for (clase of clasesIngreso; track clase.id) { <option [value]="clase.id">{{ clase.nombre }}</option> }
+                </select>
+              </label>
+              <label>Concepto existente
+                <select name="concepto" [(ngModel)]="captura.concepto_id">
+                  <option [ngValue]="null">Usar la clase documental</option>
+                  @for (concepto of catalogo.conceptos; track concepto.id) {
+                    <option [ngValue]="concepto.id">{{ concepto.nombre }}</option>
+                  }
+                </select>
+              </label>
+              <label class="hd-check">
+                <input type="checkbox" name="folio" [(ngModel)]="captura.folio_fisico">
+                Pertenece a un talonario físico controlado por Recibos Históricos
+              </label>
+              @if (captura.folio_fisico) {
+                <p class="hd-note hd-wide">Consulte o registre el folio en <a class="hd-link" routerLink="/pagos/recibos-historicos">Recibos Históricos</a>.</p>
+              }
+            } @else if (captura.tipo === 'EGRESO') {
+              <label>Categoría de gasto
+                <select name="categoria" [(ngModel)]="captura.categoria_id" required>
+                  <option [ngValue]="null">Seleccione una categoría</option>
+                  @for (categoria of catalogo.categorias; track categoria.id) {
+                    <option [ngValue]="categoria.id">{{ categoria.nombre }}</option>
+                  }
+                </select>
+              </label>
+              <label>Subcategoría <input name="subcategoria" [(ngModel)]="captura.subcategoria"></label>
+              <label>Proveedor o beneficiario <input name="beneficiario" [(ngModel)]="captura.beneficiario"></label>
+              <label>Tipo de documento de respaldo <input name="tipoRespaldo" [(ngModel)]="captura.tipo_respaldo"></label>
+              <label>Caja de procedencia <input name="procedencia" [(ngModel)]="captura.procedencia"></label>
+              <label>Referencia bancaria <input name="refBancaria" [(ngModel)]="captura.referencia_bancaria"></label>
+            } @else {
+              <label>Operación bancaria
+                <select name="operacion" [(ngModel)]="captura.operacion" required>
+                  <option [ngValue]="null">Seleccione una operación</option>
+                  @for (op of operaciones; track op.id) { <option [value]="op.id">{{ op.nombre }}</option> }
+                </select>
+              </label>
+              <label>Naturaleza documental
+                <select name="claseBanco" [ngModel]="captura.clasificacion"
+                        (ngModelChange)="claseBancoCambiada($event)">
+                  @for (clase of clasesBanco; track clase.id) { <option [value]="clase.id">{{ clase.nombre }}</option> }
+                </select>
+              </label>
+            }
+            @if (captura.tipo !== 'INGRESO') {
+              <label>Cuenta bancaria
+                <select name="cuenta" [ngModel]="captura.cuenta_id" (ngModelChange)="cuentaCambiada($event)" [required]="captura.tipo === 'BANCO'">
+                  <option [ngValue]="null">Sin cuenta identificada</option>
+                  @for (cuenta of catalogo.cuentas; track cuenta.id) {
+                    <option [ngValue]="cuenta.id">{{ cuenta.nombre }} ({{ cuenta.moneda }})</option>
+                  }
+                </select>
+              </label>
+            }
+            @if (captura.tipo === 'BANCO' && captura.clasificacion === 'TRASLADO_INTERNO') {
+              <label>Cuenta propia de contrapartida, si está identificada
+                <select name="cuentaDestino" [(ngModel)]="captura.cuenta_destino_id">
+                  <option [ngValue]="null">Sin determinar</option>
+                  @for (cuenta of catalogo.cuentas; track cuenta.id) {
+                    @if (cuenta.id !== captura.cuenta_id) { <option [ngValue]="cuenta.id">{{ cuenta.nombre }} ({{ cuenta.moneda }})</option> }
+                  }
+                </select>
+              </label>
+            }
+            <label>Importe documental
+              <input name="importe" type="number" min=".01" step=".01" [(ngModel)]="captura.importe" required>
+            </label>
+            @if (captura.tipo !== 'INGRESO') {
+              <label>Moneda
+                <select name="moneda" [(ngModel)]="captura.moneda" [disabled]="captura.cuenta_id !== null">
+                  <option value="PEN">PEN</option><option value="USD">USD</option>
+                </select>
+              </label>
+            }
+            <label>Medio de pago
+              <select name="medio" [(ngModel)]="captura.medio">
+                <option [ngValue]="null">Sin determinar</option><option>Efectivo</option><option>Transferencia</option><option>Otro</option>
+              </select>
+            </label>
+            <label>Número o referencia original <input name="referencia" [(ngModel)]="captura.referencia"></label>
+            <label>Fuente documental <input name="fuente" [(ngModel)]="captura.fuente" required minlength="3" maxlength="220"></label>
+            <label>Evidencia disponible <input name="evidencia" [(ngModel)]="captura.evidencia" [required]="!!captura.medio"></label>
+            <label class="hd-wide">Descripción <input name="descripcion" [(ngModel)]="captura.descripcion" required minlength="3" maxlength="280"></label>
+            <label class="hd-wide">Observaciones <textarea name="observaciones" [(ngModel)]="captura.observaciones" rows="2"></textarea></label>
+            @if (edicion) {
+              <label class="hd-wide">Motivo de edición <input name="motivoEdicion" [(ngModel)]="motivo" required minlength="5" maxlength="500"></label>
+            }
+          </fieldset>
+          <div class="hd-actions">
+            @if (!incierto()) { <button class="hd-secondary" type="button" [disabled]="ocupado()" (click)="resetear()">Limpiar</button> }
+            <button class="hd-primary" type="submit" [disabled]="ocupado() || (!incierto() && formulario.invalid) || captura.folio_fisico">
+              {{ incierto() ? 'Reintentar con la misma clave' : edicion ? 'Guardar edición' : 'Guardar documento' }}
+            </button>
+          </div>
+        </form>
+      </section>
+    } @else {
+      <section class="hd-card">
+        <h2>{{ panel() === 'revision' ? 'Buscar documentos' : 'Avance documental' }}</h2>
+        <form class="hd-grid hd-filter" (ngSubmit)="consultar()">
+          <label>Fecha efectiva desde <input name="desde" type="date" [(ngModel)]="filtros.desde"></label>
+          <label>Fecha efectiva hasta <input name="hasta" type="date" [(ngModel)]="filtros.hasta"></label>
+          <label>Tipo
+            <select name="filtroTipo" [(ngModel)]="filtros.tipo">
+              <option [ngValue]="null">Todos los permitidos</option>
+              @for (tipo of tiposDisponibles(); track tipo.id) { <option [ngValue]="tipo.id">{{ tipo.nombre }}</option> }
+            </select>
+          </label>
+          <label>Estado
+            <select name="filtroEstado" [(ngModel)]="filtros.estado">
+              <option [ngValue]="null">Todos</option>
+              @for (estado of estados; track estado[0]) { <option [value]="estado[0]">{{ estado[1] }}</option> }
+            </select>
+          </label>
+          <label>Folio, referencia o descripción <input name="busqueda" [(ngModel)]="filtros.busqueda"></label>
+          <button class="hd-primary" type="submit" [disabled]="ocupado()">Consultar</button>
+        </form>
+      </section>
+      @if (resultado(); as datos) {
+        @if (panel() === 'avance') {
+          <section class="hd-card">
+            <div class="hd-card-title">
+              <div><h2>Importes documentales</h2><p>Los importes se presentan por moneda y estado. Indicios ERP en la página consultada: {{ coincidenciasPagina() }}.</p></div>
+              <button class="hd-primary" type="button" (click)="exportar()" [disabled]="ocupado()">Exportar Excel</button>
+            </div>
+            <div class="hd-table">
+              <table>
+                <thead><tr><th>Tipo</th><th>Estado</th><th>Moneda</th><th>Cantidad</th><th>Importe documental</th><th>Documental contrastado</th><th>Pendiente de revisión</th><th>Posible faltante marcado</th><th>Contrastes con diferencias</th></tr></thead>
+                <tbody>
+                  @for (r of datos.resumen; track r.tipo + r.moneda + r.estado) {
+                    <tr><td>{{ r.tipo }}</td><td>{{ nombresEstado[r.estado] }}</td><td>{{ r.moneda }}</td>
+                      <td>{{ r.cantidad }}</td><td>{{ r.importe_documental | number:'1.2-2' }}</td>
+                      <td>{{ r.documental_contrastado | number:'1.2-2' }}</td><td>{{ r.por_revisar | number:'1.2-2' }}</td>
+                      <td>{{ r.posibles_faltantes | number:'1.2-2' }}</td><td>{{ r.contrastes_con_diferencia }}</td></tr>
+                  } @empty { <tr><td colspan="9">Sin documentos en este alcance.</td></tr> }
+                </tbody>
+              </table>
+            </div>
+            @for (r of datos.erp; track r.moneda) {
+              <p>Importe de operaciones referenciadas en ERP, sin repetir referencias:
+                <strong>{{ r.moneda }} {{ r.importe_erp | number:'1.2-2' }}</strong> ({{ r.operaciones_erp }} operaciones).</p>
+            }
+            @if (comparacionDisponible()) {
+              <div class="hd-grid hd-filter">
+                <label>Moneda de comparación <select [(ngModel)]="monedaComparacion"><option>PEN</option><option>USD</option></select></label>
+                <label>Meta documental del mes, si existe <input type="number" min="1" step="1" [(ngModel)]="meta"></label>
+                <label>Importe del cierre original, si existe <input type="number" min="0" step=".01" [(ngModel)]="cierre"></label>
+              </div>
+              <p>Comparación del mes, tipo y moneda seleccionados con documentos vigentes.
+                @if (meta && meta > 0) { Avance {{ (totalesComparacion().cantidad / meta) | percent }}. }
+                @if (diferenciaDocumental() !== null) { Diferencia documental {{ diferenciaDocumental() | number:'1.2-2' }}. }</p>
+            } @else { <p>Para comparar con una meta o cierre original, consulte un mes completo y un solo tipo, con todos los estados.</p> }
+          </section>
+          <section class="hd-card">
+            <div class="hd-card-title">
+              <h2>Digitación por usuario</h2>
+              <label>Agrupar por <select [(ngModel)]="agrupacionAvance"><option value="dia">Día</option><option value="mes">Mes</option></select></label>
+            </div>
+            <div class="hd-table">
+              <table><thead><tr>@if (agrupacionAvance === 'dia') { <th>Día</th> }<th>Mes</th><th>Responsable</th><th>Tipo</th><th>Estado</th><th>Cantidad</th></tr></thead>
+                <tbody>
+                  @for (r of (agrupacionAvance === 'dia' ? datos.avance : avanceMensual(datos.avance)); track r.dia + r.mes + r.operador_id + r.tipo + r.estado) {
+                    <tr>@if (agrupacionAvance === 'dia') { <td>{{ r.dia }}</td> }<td>{{ r.mes }}</td><td>{{ r.operador }}</td><td>{{ r.tipo }}</td>
+                      <td>{{ nombresEstado[r.estado] }}</td><td>{{ r.cantidad }}</td></tr>
+                  } @empty { <tr><td colspan="6">Sin digitación en este alcance.</td></tr> }
+                </tbody></table>
+            </div>
+          </section>
+        } @else {
+          <section class="hd-card">
+            <div class="hd-card-title"><h2>Documentos</h2><span>{{ datos.total }} resultados</span></div>
+            <div class="hd-table">
+              <table><thead><tr><th>Folio / fecha</th><th>Operación</th><th>Estado</th><th>Importe documental</th><th>Indicios ERP</th><th></th></tr></thead>
+                <tbody>
+                  @for (doc of datos.items; track doc.id) {
+                    <tr><td>#{{ doc.id }} · {{ doc.fecha }}</td><td><strong>{{ doc.descripcion }}</strong><small>{{ doc.tipo }}</small></td>
+                      <td><span class="hd-state">{{ nombresEstado[doc.estado] }}</span></td>
+                      <td>{{ doc.moneda }} {{ doc.importe | number:'1.2-2' }}</td><td>{{ doc.coincidencias ?? 0 }}</td>
+                      <td><button class="hd-secondary" type="button" (click)="abrir(doc.id)" [disabled]="ocupado()">Abrir</button></td>
+                    </tr>
+                  } @empty { <tr><td colspan="6">Sin documentos en el intervalo consultado.</td></tr> }
+                </tbody></table>
+            </div>
+            @if (datos.total > limite) {
+              <div class="hd-actions">
+                <button class="hd-secondary" type="button" (click)="consultar(offset-limite)" [disabled]="!offset || ocupado()">Anterior</button>
+                <button class="hd-secondary" type="button" (click)="consultar(offset+limite)" [disabled]="offset+limite >= datos.total || ocupado()">Siguiente</button>
+              </div>
+            }
+          </section>
+        }
+      }
+    }
+
+    @if (documento(); as detalle) {
+      <section class="hd-card hd-detail">
+        <div class="hd-card-title">
+          <div><h2>Documento #{{ detalle.documento.id }} · {{ detalle.documento.descripcion }}</h2>
+            <p>{{ detalle.documento.tipo }} · {{ detalle.documento.clasificacion }} · {{ nombresEstado[detalle.documento.estado] }} @if (detalle.documento.posible_faltante) { · Posible faltante para Contabilidad }</p></div>
+          <div class="hd-tabs">
+            @if (catalogo.habilitado && detalle.documento.estado !== 'ANULADO' && (esAdmin() || detalle.documento.estado !== 'CONTRASTE')) {
+              <button type="button" (click)="editar(detalle.documento)">Editar</button>
+            }
+            <button type="button" (click)="documento.set(null)">Cerrar</button>
+          </div>
+        </div>
+        <dl class="hd-grid">
+          <div><dt>Importe documental</dt><dd>{{ detalle.documento.moneda }} {{ detalle.documento.importe | number:'1.2-2' }}</dd></div>
+          <div><dt>Medio / referencia</dt><dd>{{ detalle.documento.datos.medio ?? 'Sin determinar' }} · {{ detalle.documento.datos.referencia ?? 'Sin referencia' }}</dd></div>
+          <div><dt>Fecha efectiva / período</dt><dd>{{ detalle.documento.fecha }} · {{ detalle.documento.periodo | slice:0:7 }}</dd></div>
+          <div><dt>Digitado por</dt><dd>{{ detalle.documento.operador }} · {{ detalle.documento.digitado_at | date:'short':'-0500' }}</dd></div>
+          <div><dt>Fuente y evidencia</dt><dd>{{ detalle.documento.fuente }} · {{ detalle.documento.datos.evidencia ?? 'Sin evidencia adicional' }}</dd></div>
+          <div><dt>Observaciones</dt><dd>{{ detalle.documento.datos.observaciones ?? '—' }}</dd></div>
+          @if (detalle.documento.cuenta) {
+            <div><dt>Cuenta bancaria</dt><dd>{{ detalle.documento.cuenta }}{{ detalle.documento.cuenta_destino ? ' → ' + detalle.documento.cuenta_destino : '' }}</dd></div>
+          }
+          @if (detalle.documento.contraste; as enlace) {
+            <div><dt>Operación ERP contrastada</dt><dd>{{ enlace.origen }} #{{ enlace.id }} · {{ enlace.moneda }} {{ enlace.importe | number:'1.2-2' }}</dd></div>
+            <div><dt>Diferencia de importes por explicar</dt><dd>{{ detalle.documento.importe - enlace.importe | number:'1.2-2' }}</dd></div>
+          }
+        </dl>
+        <h3>Posibles coincidencias</h3>
+        <p>Una referencia repetida o la coincidencia de fecha e importe requiere cotejo documental.</p>
+        <ul class="hd-ledger">
+          @for (r of detalle.indicios; track r.origen + r.id) {
+            <li>
+              <span><strong>{{ r.origen }} #{{ r.id }}</strong> · {{ r.fecha }} · {{ r.moneda }} {{ r.importe | number:'1.2-2' }}
+                · {{ nivelesCoincidencia[r.coincidencia ?? 'FECHA_E_IMPORTE'] }}
+                @if (r.referencia) { · {{ r.referencia }} } @if (r.anulado) { · Anulado }</span>
+              @if (esAdmin() && catalogo.habilitado && !r.anulado && detalle.documento.estado !== 'ANULADO') {
+                <button class="hd-secondary" type="button" (click)="seleccionarReferencia(r)">Seleccionar</button>
+              }
+            </li>
+          } @empty { <li>Sin indicios en el rango y la moneda evaluados.</li> }
+        </ul>
+        @if (esAdmin() && catalogo.habilitado) {
+          <form class="hd-grid hd-filter" (ngSubmit)="revisar(detalle.documento)">
+            <label>Estado de revisión
+              <select name="estadoRevision" [(ngModel)]="estadoRevision">
+                @for (estado of estados; track estado[0]) {
+                  @if (detalle.documento.estado !== 'ANULADO' || estado[0] === 'PENDIENTE') { <option [value]="estado[0]">{{ estado[1] }}</option> }
+                }
+              </select>
+            </label>
+            @if (estadoRevision === 'CONTRASTE') {
+              @if (referencia) {
+                <div>Seleccionado: {{ referencia.origen }} #{{ referencia.id }} <button type="button" class="hd-secondary" (click)="referencia = undefined">Quitar</button></div>
+              } @else {
+                <label>Origen de operación corroborada
+                  <select name="origenManual" [(ngModel)]="origenManual">
+                    <option value="">Seleccione el origen</option><option value="INGRESOS_INTERNOS">Caja Rápida</option>
+                    <option value="GASTOS">Gastos</option><option value="BANCO">Bancos</option><option value="RECIBOS_HISTORICOS">Recibos Históricos</option>
+                  </select>
+                </label>
+                <label>ID en ERP <input name="idManual" type="number" min="1" [(ngModel)]="idManual"></label>
+              }
+            }
+            @if (estadoRevision === 'OBSERVADO' && !['TRASLADO_INTERNO','RECAUDACION_DEPOSITADA','YA_REGISTRADA','POR_IDENTIFICAR'].includes(detalle.documento.clasificacion)) {
+              <label class="hd-check"><input type="checkbox" name="posibleFaltante" [(ngModel)]="posibleFaltante"> Posible faltante para Contabilidad</label>
+            }
+            <label>Motivo de revisión <input name="motivoRevision" [(ngModel)]="motivo" required minlength="5" maxlength="500"></label>
+            <button class="hd-primary" type="submit" [disabled]="motivo.trim().length < 5 || ocupado()">Confirmar revisión</button>
+          </form>
+        }
+        <h3>Historial de cambios</h3>
+        <ul class="hd-ledger">
+          @for (v of detalle.versiones; track v.version) {
+            <li><span>V{{ v.version }} · {{ v.evento }} · {{ v.operador ?? 'Operador sin nombre' }} · {{ v.motivo }}</span></li>
+          }
+        </ul>
+      </section>
+    }
+  }
+</main>

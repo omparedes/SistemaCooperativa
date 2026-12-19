@@ -83,6 +83,13 @@ export const routes: Routes = [
         title: 'Recibos Históricos 2026 | Cooperativa Primero de Mayo',
       },
       {
+        path: 'pagos/operaciones-historicas',
+        loadComponent: () => import('./pages/pagos/operaciones-historicas/operaciones-historicas.component')
+          .then(m => m.OperacionesHistoricasComponent),
+        canActivate: [capacidadGuard('operaciones_historicas')],
+        title: 'Operaciones Históricas 2026 | Cooperativa Primero de Mayo',
+      },
+      {
         path: 'pagos/historico-preview',
         loadComponent: () =>
           import('./pages/pagos/historico-preview/recibos-historicos-preview.component').then(m => m.RecibosHistoricosPreviewComponent),
