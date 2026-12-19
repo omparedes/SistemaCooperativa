@@ -1,0 +1,247 @@
+<section aria-labelledby="fondo-title" class="space-y-5">
+  <header class="flex flex-wrap items-start justify-between gap-4">
+    <div>
+      <p class="text-sm text-gray-500 dark:text-gray-400">Caja e Ingresos</p>
+      <h1 id="fondo-title" class="text-2xl font-semibold text-gray-900 dark:text-white">Fondo Santa Rosa</h1>
+      <p class="mt-1 text-sm text-gray-600 dark:text-gray-300">Donaciones, rendición y custodia por moneda</p>
+    </div>
+    @if (acceso()?.consultar && !acceso()?.habilitado) {
+      <span class="rounded-full bg-amber-50 px-3 py-1 text-sm font-medium text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">Escrituras suspendidas</span>
+    }
+  </header>
+
+  @if (error(); as mensaje) {
+    <p role="alert" class="rounded-xl bg-red-50 p-3 text-sm text-red-800 dark:bg-red-900/20 dark:text-red-200">{{ mensaje }}</p>
+  }
+  @if (aviso(); as mensaje) {
+    <p role="status" class="rounded-xl bg-green-50 p-3 text-sm text-green-800 dark:bg-green-900/20 dark:text-green-200">{{ mensaje }}</p>
+  }
+  @if (incierta()) {
+    <button type="button" [disabled]="ocupado()" class="rounded-lg border border-amber-600 px-3 py-2" (click)="reintentar()">
+      Reintentar con la misma solicitud
+    </button>
+  }
+
+  @if (acceso()?.consultar) {
+    <nav aria-label="Vistas del Fondo Santa Rosa" class="flex flex-wrap gap-2 border-b border-gray-200 pb-3 dark:border-gray-700">
+      @for (item of vistas; track item.id) {
+        <button type="button" class="rounded-lg px-3 py-2 text-sm text-gray-700 hover:bg-gray-100 aria-[current=page]:bg-brand-50 aria-[current=page]:text-brand-700 dark:text-gray-200 dark:hover:bg-gray-800 dark:aria-[current=page]:bg-brand-500/15 dark:aria-[current=page]:text-brand-200"
+          [attr.aria-current]="vista() === item.id ? 'page' : null" (click)="vista.set(item.id)">
+          {{ item.nombre }}
+        </button>
+      }
+    </nav>
+
+    @if (vista() !== 'resumen') {
+      <form class="flex flex-wrap items-end gap-3 text-sm dark:text-gray-200" (ngSubmit)="actualizar()">
+        <label class="grid gap-1">Desde<input required name="filtroDesde" type="date" [(ngModel)]="desde" class="rounded-lg border border-gray-300 p-2 dark:border-gray-700 dark:bg-gray-900"></label>
+        <label class="grid gap-1">Hasta<input required name="filtroHasta" type="date" [(ngModel)]="hasta" class="rounded-lg border border-gray-300 p-2 dark:border-gray-700 dark:bg-gray-900"></label>
+        <label class="grid gap-1">Moneda<select name="filtroMoneda" [(ngModel)]="moneda" class="rounded-lg border border-gray-300 p-2 dark:border-gray-700 dark:bg-gray-900"><option value="">Todas</option><option value="PEN">PEN</option><option value="USD">USD</option></select></label>
+        <button type="submit" [disabled]="ocupado()" class="rounded-lg border border-gray-300 px-4 py-2 disabled:opacity-50 dark:border-gray-700">Consultar</button>
+      </form>
+    }
+
+    <div class="rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-900">
+      @switch (vista()) {
+        @case ('resumen') {
+          @if (panel(); as p) {
+            <div class="grid gap-4 sm:grid-cols-2">
+              @for (saldo of p.saldos; track saldo.moneda) {
+                <article class="rounded-xl border border-gray-200 p-4 dark:border-gray-700" [attr.aria-label]="'Saldo ' + saldo.moneda">
+                  <h2 class="text-sm font-medium text-gray-600 dark:text-gray-300">{{ saldo.moneda }}</h2>
+                  <p class="mt-2 text-xl font-semibold text-gray-900 dark:text-white">
+                    {{ saldo.saldo === null ? 'Saldo pendiente de confirmar' : (saldo.saldo | number:'1.2-2') }}
+                  </p>
+                  <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ saldo.movimientos ? saldo.movimientos + ' movimientos confirmados' : 'Sin movimientos confirmados' }}</p>
+                  @if (saldo.custodias) {
+                    <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ saldo.confirmadas }} de {{ saldo.custodias }} custodias con apertura confirmada</p>
+                  }
+                </article>
+              }
+            </div>
+            <p class="mt-3 text-sm text-gray-500 dark:text-gray-400">Corte actual: {{ p.fecha_lima }} · hora de Lima.</p>
+            <button type="button" [disabled]="!puedeRegistrar() || ocupado()" class="mt-3 rounded-lg border border-gray-300 px-3 py-2 text-sm disabled:opacity-50 dark:border-gray-700 dark:text-gray-200" (click)="abrir('apertura')">Preparar apertura</button>
+          }
+        }
+        @case ('donaciones') {
+          <h2 class="mb-3 text-lg font-semibold dark:text-white">Donaciones y recaudaciones</h2>
+          <div class="mb-4 flex flex-wrap gap-2 text-sm dark:text-gray-200">
+            <button type="button" [disabled]="!puedeRegistrar() || ocupado()" class="rounded-lg border px-3 py-2 disabled:opacity-50" (click)="abrir('donacion')">Donación individual</button>
+            <button type="button" [disabled]="!puedeRegistrar() || ocupado()" class="rounded-lg border px-3 py-2 disabled:opacity-50" (click)="abrir('consolidado')">Recaudación consolidada</button>
+          </div>
+          <ng-container *ngTemplateOutlet="libro; context: { $implicit: donaciones() }"></ng-container>
+        }
+        @case ('recuentos') {
+          <h2 class="mb-3 text-lg font-semibold dark:text-white">Recuentos periódicos</h2>
+          <button type="button" [disabled]="!puedeRegistrar() || ocupado()" class="mb-3 rounded-lg border px-3 py-2 text-sm disabled:opacity-50 dark:text-gray-200" (click)="abrir('recuento')">Registrar recuento</button>
+          <ng-container *ngTemplateOutlet="tablaRecuentos; context: { $implicit: recuentos() }"></ng-container>
+        }
+        @case ('egresos') {
+          <h2 class="mb-3 text-lg font-semibold dark:text-white">Egresos</h2>
+          <p class="mb-3 text-sm text-gray-600 dark:text-gray-300">Vincule los gastos o movimientos bancarios ya registrados para conservar su referencia documental.</p>
+          <div class="mb-4 flex flex-wrap gap-2 text-sm dark:text-gray-200">
+            <button type="button" [disabled]="!puedeRegistrar() || ocupado()" class="rounded-lg border px-3 py-2 disabled:opacity-50" (click)="abrir('egreso')">Preparar egreso</button>
+            <button type="button" [disabled]="!puedeRegistrar() || ocupado()" class="rounded-lg border px-3 py-2 disabled:opacity-50" (click)="abrir('vincular')">Vincular referencia</button>
+          </div>
+          <ng-container *ngTemplateOutlet="libro; context: { $implicit: egresos() }"></ng-container>
+        }
+        @case ('historial') {
+          <h2 class="mb-3 text-lg font-semibold dark:text-white">Historial y custodia</h2>
+          <div class="mb-4 grid gap-2 sm:grid-cols-2">
+            @for (custodia of panel()?.custodias ?? []; track custodia.id) {
+              <p class="rounded-lg bg-gray-50 p-3 text-sm dark:bg-gray-800 dark:text-gray-200">{{ custodia.nombre }} · {{ custodia.moneda }} · {{ custodia.medio }} · {{ custodia.saldo === null ? 'Pendiente de apertura' : (custodia.saldo | number:'1.2-2') }}</p>
+            } @empty {
+              <p class="text-sm text-gray-500 dark:text-gray-400">Sin custodias configuradas.</p>
+            }
+          </div>
+          <ng-container *ngTemplateOutlet="libro; context: { $implicit: movimientos() }"></ng-container>
+          <h3 class="mb-2 mt-5 font-semibold dark:text-white">Referencias documentales</h3>
+          <ng-container *ngTemplateOutlet="libro; context: { $implicit: referencias() }"></ng-container>
+        }
+        @case ('diferencias') {
+          <h2 class="mb-3 text-lg font-semibold dark:text-white">Diferencias de recuento</h2>
+          <ng-container *ngTemplateOutlet="tablaRecuentos; context: { $implicit: diferencias() }"></ng-container>
+          <h3 class="mb-2 mt-5 font-semibold dark:text-white">Auditoría</h3>
+          <ul class="divide-y divide-gray-200 text-sm dark:divide-gray-800 dark:text-gray-200">
+            @for (evento of auditoria(); track evento.id) {
+              <li class="py-2">{{ evento.registrado_at | date:'dd/MM/yyyy HH:mm':'-0500' }} · {{ evento.accion }} · {{ evento.entidad }} {{ evento.registro ?? '' }} · {{ evento.responsable ?? 'Operación técnica' }} · {{ evento.evidencia }}</li>
+            } @empty {
+              <li class="py-2 text-gray-500">Sin eventos de auditoría en el período.</li>
+            }
+          </ul>
+        }
+        @case ('reportes') {
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <h2 class="text-lg font-semibold dark:text-white">Reportes del fondo</h2>
+            <div class="flex items-center gap-2 text-sm dark:text-gray-200">
+              <label>Agrupación <select [(ngModel)]="agrupacion" class="rounded-lg border p-2 dark:bg-gray-900"><option value="week">Semanal</option><option value="month">Mensual</option><option value="year">Anual</option></select></label>
+              <button type="button" [disabled]="ocupado()" class="rounded-lg bg-brand-600 px-3 py-2 text-white disabled:opacity-50" (click)="exportar()">Exportar Excel</button>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full min-w-[48rem] text-left text-sm dark:text-gray-200">
+              <thead class="border-b text-gray-600 dark:border-gray-700 dark:text-gray-300"><tr><th>Período</th><th>Moneda</th><th>Recaudación</th><th>Egresos</th><th>Compensación neta</th><th>Recuentos</th><th>Diferencias</th><th>Referencias</th></tr></thead>
+              <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+                @for (r of reporte(); track r.corte + '|' + r.periodo + '|' + r.moneda) {
+                  @if (r.corte === agrupacion) { <tr><td class="py-2">{{ r.periodo }}</td><td>{{ r.moneda }}</td><td>{{ (r.recaudacion | number:'1.2-2') ?? '—' }}</td><td>{{ (r.egresos | number:'1.2-2') ?? '—' }}</td><td>{{ (r.compensacion_neta | number:'1.2-2') ?? '—' }}</td><td>{{ r.recuentos }}</td><td>{{ r.diferencias }} @if (r.diferencias_indeterminadas) { <span>· {{ r.diferencias_indeterminadas }} indeterminadas</span> }</td><td>{{ r.referencias }}</td></tr> }
+                } @empty { <tr><td colspan="8" class="py-3 text-gray-500">Sin registros en el período.</td></tr> }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+    </div>
+  }
+
+  @if (ocupado()) { <p role="status" class="text-sm text-gray-500">Consultando el fondo…</p> }
+
+  @if (formulario; as f) {
+    <form #form="ngForm" (ngSubmit)="guardar(f)" class="space-y-4 rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-200">
+      <h2 class="text-lg font-semibold">{{ operaciones[f.accion] }}</h2>
+      @if (!f.id && !f.original && !f.recuento) {
+        <label class="grid gap-1 text-sm">Custodia
+          <select name="custodia" required [(ngModel)]="f.custodia" class="rounded-lg border p-2 dark:bg-gray-900">
+            <option [ngValue]="undefined">Seleccione una custodia</option>
+            @for (c of panel()?.custodias ?? []; track c.id) { @if (f.accion !== 'recuento' || c.medio === 'EFECTIVO') { <option [ngValue]="c.id">{{ c.nombre }} · {{ c.moneda }} · {{ c.medio }}</option> } }
+          </select>
+        </label>
+        @if (f.accion === 'donacion' || f.accion === 'consolidado' || f.accion === 'recuento') {
+          <label class="grid gap-1 text-sm">Origen de la recaudación
+            <select name="origen" required [(ngModel)]="f.origen" class="rounded-lg border p-2 dark:bg-gray-900">
+              <option [ngValue]="undefined">Seleccione un origen</option>
+              @for (o of panel()?.origenes ?? []; track o.id) { <option [ngValue]="o.id">{{ o.nombre }}</option> }
+            </select>
+          </label>
+        }
+      }
+      <div class="grid gap-3 sm:grid-cols-2">
+        @if (f.recuento) { <p class="text-sm">Recuento de origen: {{ f.recuento }}</p> }
+        @if (f.id) { <p class="text-sm">Solicitud: {{ f.id }}</p> }
+        @if (f.original) { <p class="text-sm">Movimiento original: {{ f.original }}</p> }
+        @if (!f.id && !f.recuento) {
+          <label class="grid gap-1 text-sm">{{ f.accion === 'consolidado' || f.accion === 'recuento' ? 'Fin del período' : 'Fecha efectiva' }}<input type="date" required name="efectiva" [(ngModel)]="f.efectiva" class="rounded-lg border p-2 dark:bg-gray-900"></label>
+        }
+        @if (f.accion === 'consolidado' && !f.recuento || f.accion === 'recuento') {
+          <label class="grid gap-1 text-sm">Inicio del período<input type="date" required name="desde" [(ngModel)]="f.desde" class="rounded-lg border p-2 dark:bg-gray-900"></label>
+        }
+        @if (f.accion === 'recuento') {
+          <label class="grid gap-1 text-sm">Importe contado<input required name="contado" inputmode="decimal" pattern="[0-9]{1,12}([.][0-9]{1,2})?" [(ngModel)]="f.contado" class="rounded-lg border p-2 dark:bg-gray-900"></label>
+          <label class="grid gap-1 text-sm">Recaudación nueva no registrada<input required name="nuevo" inputmode="decimal" pattern="[0-9]{1,12}([.][0-9]{1,2})?" [(ngModel)]="f.nuevo" class="rounded-lg border p-2 dark:bg-gray-900"></label>
+        } @else if (!f.id && !f.original && !f.recuento && f.accion !== 'vincular') {
+          <label class="grid gap-1 text-sm">Importe<input required name="importe" inputmode="decimal" pattern="[0-9]{1,12}([.][0-9]{1,2})?" [(ngModel)]="f.importe" class="rounded-lg border p-2 dark:bg-gray-900"></label>
+        }
+        @if (!f.id && f.accion !== 'vincular') {
+          <label class="grid gap-1 text-sm">Referencia documental<input name="referencia" required minlength="3" maxlength="160" [(ngModel)]="f.referencia" class="rounded-lg border p-2 dark:bg-gray-900"></label>
+        }
+        @if (!f.id && f.accion !== 'recuento' && f.accion !== 'vincular') {
+          <label class="grid gap-1 text-sm">Concepto<input name="concepto" required minlength="3" maxlength="200" [(ngModel)]="f.concepto" class="rounded-lg border p-2 dark:bg-gray-900"></label>
+        }
+        @if (f.accion === 'egreso') {
+          <label class="grid gap-1 text-sm">Beneficiario o proveedor (opcional)<input name="beneficiario" maxlength="200" [(ngModel)]="f.beneficiario" class="rounded-lg border p-2 dark:bg-gray-900"></label>
+        }
+        @if (f.accion === 'vincular') {
+          <label class="grid gap-1 text-sm">Fuente
+            <select name="fuente" required [(ngModel)]="f.fuente" class="rounded-lg border p-2 dark:bg-gray-900">
+              <option value="GASTOS">Gastos</option><option value="BANCOS">Bancos</option><option value="INGRESOS_INTERNOS">Ingresos internos</option><option value="RECIBOS_HISTORICOS">Recibos históricos</option><option value="PAGOS">Pagos</option><option value="OBLIGACIONES">Obligaciones</option>
+            </select>
+          </label>
+          <label class="grid gap-1 text-sm">ID del documento de origen<input type="number" min="1" required name="externo" [(ngModel)]="f.externo" class="rounded-lg border p-2 dark:bg-gray-900"></label>
+        }
+      </div>
+      @if (f.id || f.accion === 'vincular') {
+        <label class="grid gap-1 text-sm">Evidencia o autorización<textarea required minlength="3" maxlength="600" name="evidencia" [(ngModel)]="f.evidencia" class="rounded-lg border p-2 dark:bg-gray-900"></textarea></label>
+      } @else {
+        <label class="grid gap-1 text-sm">Observaciones (opcional)<textarea maxlength="1000" name="observaciones" [(ngModel)]="f.observaciones" class="rounded-lg border p-2 dark:bg-gray-900"></textarea></label>
+      }
+      <div class="flex gap-2">
+        <button type="submit" [disabled]="form.invalid || ocupado() || !!incierta()" class="rounded-lg bg-brand-600 px-4 py-2 text-white disabled:opacity-50">{{ operaciones[f.accion] }}</button>
+        <button type="button" [disabled]="ocupado() || !!incierta()" class="rounded-lg border px-4 py-2 disabled:opacity-50" (click)="formulario=null">Cerrar</button>
+      </div>
+    </form>
+  }
+
+  <ng-template #libro let-filas>
+    <div class="overflow-x-auto">
+      <table class="w-full min-w-[52rem] text-left text-sm dark:text-gray-200">
+        <thead class="border-b text-gray-600 dark:border-gray-700 dark:text-gray-300"><tr><th>Fecha</th><th>Concepto y referencia</th><th>Moneda</th><th>Importe</th><th>Custodia y medio</th><th>Estado</th><th>Responsable</th><th>Acciones</th></tr></thead>
+        <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+          @for (x of filas; track x.id) {
+            <tr>
+              <td class="py-2">{{ x.fecha }}</td><td>{{ x.concepto }} · {{ x.referencia }} @if (x.vinculo) { <span class="block text-xs text-gray-500">{{ x.vinculo }}</span> }</td>
+              <td>{{ x.moneda }}</td><td>{{ (x.importe | number:'1.2-2') ?? '—' }}</td><td>{{ x.custodia }} · {{ x.medio }}</td><td>{{ x.estado }}</td><td>{{ x.responsable }}</td>
+              <td class="space-x-2">
+                @if (x.entidad === 'MOVIMIENTO' && x.estado === 'PENDIENTE') {
+                  @if (puedeAprobar()) { <button type="button" class="text-brand-700 underline dark:text-brand-300" (click)="abrir('confirmar',x)">Confirmar</button> }
+                  @if (puedeRegistrar()) { <button type="button" class="text-brand-700 underline dark:text-brand-300" (click)="abrir('anular',x)">Anular</button> }
+                }
+                @if (x.entidad === 'MOVIMIENTO' && x.estado === 'CONFIRMADO' && x.tipo !== 'APERTURA' && x.tipo !== 'COMPENSACION' && puedeRegistrar()) {
+                  <button type="button" class="text-brand-700 underline dark:text-brand-300" (click)="abrir('compensacion',x)">Compensar</button>
+                }
+              </td>
+            </tr>
+          } @empty { <tr><td colspan="8" class="py-3 text-gray-500">Sin documentos en el período.</td></tr> }
+        </tbody>
+      </table>
+    </div>
+  </ng-template>
+  <ng-template #tablaRecuentos let-filas>
+    <div class="overflow-x-auto">
+      <table class="w-full min-w-[58rem] text-left text-sm dark:text-gray-200">
+        <thead class="border-b text-gray-600 dark:border-gray-700 dark:text-gray-300"><tr><th>Período</th><th>Moneda</th><th>Saldo anterior</th><th>Ya reconocido</th><th>Esperado</th><th>Nuevo declarado</th><th>Contado</th><th>Diferencia</th><th>Responsable</th><th>Referencia</th></tr></thead>
+        <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
+          @for (x of filas; track x.id) {
+            <tr><td class="py-2">{{ x.periodo_desde }} / {{ x.fecha }}</td><td>{{ x.moneda }}</td><td>{{ (x.anterior | number:'1.2-2') ?? 'Pendiente' }}</td>
+              <td>{{ x.reconocido | number:'1.2-2' }}</td><td>{{ (x.esperado | number:'1.2-2') ?? 'Pendiente' }}</td><td>{{ x.nuevo | number:'1.2-2' }}</td>
+              <td>{{ x.contado | number:'1.2-2' }}</td><td>{{ (x.diferencia | number:'1.2-2') ?? 'Indeterminada' }}</td><td>{{ x.responsable }}</td>
+              <td>{{ x.referencia }} @if (x.vinculo) { <span class="block text-xs text-gray-500">{{ x.vinculo }}</span> }
+                @if (!x.vinculo && x.nuevo > 0 && x.diferencia === 0 && puedeRegistrar()) {
+                  <button type="button" class="block text-brand-700 underline dark:text-brand-300" (click)="abrir('consolidado',x)">Preparar reconocimiento</button>
+                }
+              </td>
+            </tr>
+          } @empty { <tr><td colspan="10" class="py-3 text-gray-500">Sin recuentos para los filtros seleccionados.</td></tr> }
+        </tbody>
+      </table>
+    </div>
+  </ng-template>
+</section>

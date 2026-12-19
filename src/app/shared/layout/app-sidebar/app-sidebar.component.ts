@@ -3,6 +3,7 @@ import { Component, ElementRef, QueryList, ViewChildren, ChangeDetectorRef, comp
 import { toSignal } from '@angular/core/rxjs-interop';
 import { SidebarService } from '../../../core/services/sidebar.service';
 import { AuthService } from '../../../core/services/auth.service';
+import { FondoSantaRosaService } from '../../../pages/pagos/fondo-santa-rosa/fondo-santa-rosa.service';
 import { CapacidadesSistemaService } from '../../../core/services/capacidades-sistema.service';
 import { NavigationEnd, Router, RouterModule } from '@angular/router';
 import { SafeHtmlPipe } from '../../pipe/safe-html.pipe';
@@ -30,6 +31,7 @@ type NavItem = {
 })
 export class AppSidebarComponent implements OnInit, OnDestroy {
   private readonly capSvc = inject(CapacidadesSistemaService);
+  private readonly fondoSantaRosa = inject(FondoSantaRosaService);
 
   // Main nav items
   navItems: NavItem[] = [
@@ -234,7 +236,13 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
 
   private async aplicarCapacidadesMenu(): Promise<void> {
     try {
-      const caps = await this.capSvc.cargar();
+      const [caps, fondo] = await Promise.all([this.capSvc.cargar(), this.fondoSantaRosa.acceso()]);
+      if (fondo.consultar) {
+        const caja = this.navItems.find(item => item.name === 'Caja e Ingresos');
+        if (caja?.subItems && !caja.subItems.some(item => item.path === '/pagos/fondo-santa-rosa')) {
+          caja.subItems.push({ name: 'Fondo Santa Rosa', path: '/pagos/fondo-santa-rosa', pro: false });
+        }
+      }
       const ocultos = new Set<string>();
       if (!caps.operaciones_historicas || !this.auth.esCaja()) ocultos.add('/pagos/operaciones-historicas');
       if (caps.boveda && this.auth.esAdmin()) {

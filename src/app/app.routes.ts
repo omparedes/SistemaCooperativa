@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { adminGuard, authGuard, noAuthGuard } from './core/guards/auth.guard';
+import { fondoSantaRosaGuard } from './pages/pagos/fondo-santa-rosa/fondo-santa-rosa.service';
 import { capacidadGuard } from './core/guards/capacidad.guard';
 import { LoginComponent } from './pages/auth-pages/login/login.component';
 import { NotFoundComponent } from './pages/other-page/not-found/not-found.component';
@@ -113,6 +114,13 @@ export const routes: Routes = [
         loadComponent: () => import('./pages/pagos/boveda/boveda.component').then(m => m.BovedaComponent),
         canActivate: [capacidadGuard('boveda')],
         title: 'Bóveda | Cooperativa Primero de Mayo',
+      },
+      {
+        path: 'pagos/fondo-santa-rosa',
+        loadComponent: () => import('./pages/pagos/fondo-santa-rosa/fondo-santa-rosa.component')
+          .then(m => m.FondoSantaRosaComponent),
+        canActivate: [fondoSantaRosaGuard],
+        title: 'Fondo Santa Rosa | Cooperativa Primero de Mayo',
       },
       {
         path: 'reportes',
