@@ -109,6 +109,12 @@ export const routes: Routes = [
         title: 'Caja Rápida — Ingresos sin Recibo | Cooperativa Primero de Mayo',
       },
       {
+        path: 'pagos/boveda',
+        loadComponent: () => import('./pages/pagos/boveda/boveda.component').then(m => m.BovedaComponent),
+        canActivate: [capacidadGuard('boveda')],
+        title: 'Bóveda | Cooperativa Primero de Mayo',
+      },
+      {
         path: 'reportes',
         loadComponent: () =>
           import('./pages/reportes/reportes.component').then(m => m.ReportesComponent),

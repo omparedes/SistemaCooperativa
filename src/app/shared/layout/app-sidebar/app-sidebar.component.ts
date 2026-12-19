@@ -237,6 +237,12 @@ export class AppSidebarComponent implements OnInit, OnDestroy {
       const caps = await this.capSvc.cargar();
       const ocultos = new Set<string>();
       if (!caps.operaciones_historicas || !this.auth.esCaja()) ocultos.add('/pagos/operaciones-historicas');
+      if (caps.boveda && this.auth.esAdmin()) {
+        const caja = this.navItems.find(item => item.name === 'Caja e Ingresos');
+        if (caja?.subItems && !caja.subItems.some(item => item.path === '/pagos/boveda')) {
+          caja.subItems.push({ name: 'Bóveda', path: '/pagos/boveda', pro: false });
+        }
+      }
       if (caps.conciliacion_historica && this.auth.esAdmin()) {
         const reportes = this.navItems.find(item => item.name === 'Reportes');
         if (reportes?.subItems && !reportes.subItems.some(item => item.path === '/reportes/conciliacion-historica')) {

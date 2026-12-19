@@ -1,0 +1,265 @@
+import { CommonModule } from '@angular/common';
+import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Arqueo, BovedaService, Escritura, Evento, Moneda, Movimiento, MovimientoBanco,
+  Panel, SolicitudIncierta, Ubicacion } from './boveda.service';
+
+const fechaLima = (dias = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima',
+  year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now() + dias * 86400000);
+const PAGINA = 50;
+type Vista = 'custodia' | 'movimientos' | 'diferencias';
+type Orden = { accion: Escritura; datos: Record<string, unknown>; clave: string };
+
+@Component({
+  selector: 'app-boveda',
+  standalone: true,
+  imports: [CommonModule, FormsModule],
+  templateUrl: './boveda.component.html',
+  styleUrl: './boveda.component.css',
+  changeDetection: ChangeDetectionStrategy.OnPush,
+})
+export class BovedaComponent implements OnInit {
+  private readonly servicio = inject(BovedaService);
+
+  readonly panel = signal<Panel | null>(null);
+  readonly vista = signal<Vista>('custodia');
+  readonly ocupado = signal(false);
+  readonly error = signal('');
+  readonly aviso = signal('');
+  readonly incierta = signal<Orden | null>(null);
+  readonly permiso = computed(() => this.panel()?.habilitado === true && !this.incierta());
+  readonly movimientos = signal<Movimiento[]>([]);
+  readonly diferencias = signal<Arqueo[]>([]);
+  readonly historial = signal<Evento[]>([]);
+  readonly consultado = signal(false);
+  readonly siguiente = signal(false);
+  readonly diferenciaSiguiente = signal(false);
+  readonly seleccionado = signal<Movimiento | null>(null);
+  readonly formulario = signal<Escritura | null>(null);
+  readonly arqueoSeleccionado = signal<Arqueo | null>(null);
+  readonly bancos = signal<MovimientoBanco[]>([]);
+  readonly bancoBuscado = signal(false);
+  readonly monedas: Moneda[] = ['PEN', 'USD'];
+  readonly horaLima = '-0500';
+
+  filtros = { desde: fechaLima(-30), hasta: fechaLima(), origen: '', destino: '', moneda: '', estado: '', responsable: '' };
+  entrada = this.nuevaEntrada();
+  referenciaBanco = '';
+  private reporteActivo = { ...this.filtros };
+
+  ngOnInit(): void { void this.actualizar(); }
+
+  async actualizar(): Promise<void> {
+    await this.ejecutar(async () => this.panel.set(await this.servicio.consultar<Panel>('panel')));
+  }
+
+  async abrir(vista: Vista): Promise<void> {
+    this.vista.set(vista);
+    this.formulario.set(null);
+    this.seleccionado.set(null);
+    this.error.set('');
+    this.aviso.set('');
+    if (vista === 'movimientos') await this.buscar();
+    if (vista === 'diferencias') await this.buscarDiferencias();
+  }
+
+  nuevo(accion: Escritura, moneda: Moneda = 'PEN'): void {
+    this.formulario.set(accion);
+    this.entrada = { ...this.nuevaEntrada(), moneda };
+    this.referenciaBanco = '';
+    this.bancos.set([]);
+    this.bancoBuscado.set(false);
+    this.error.set('');
+    this.aviso.set('');
+  }
+
+  async buscar(mas = false): Promise<void> {
+    if (!mas) {
+      this.reporteActivo = { ...this.filtros };
+      this.consultado.set(false);
+      this.seleccionado.set(null);
+      this.formulario.set(null);
+    }
+    await this.ejecutar(async () => {
+      const filas = this.movimientos();
+      const antes_de = mas ? filas.at(-1)?.id : null;
+      const pagina = await this.servicio.consultar<Movimiento[]>('movimientos', { ...this.reporteActivo, antes_de });
+      this.movimientos.set([...(mas ? filas : []), ...pagina.slice(0, PAGINA)]);
+      this.siguiente.set(pagina.length > PAGINA);
+      this.consultado.set(true);
+    });
+  }
+
+  async buscarDiferencias(mas = false): Promise<void> {
+    await this.ejecutar(async () => {
+      const filas = this.diferencias();
+      const antes_de = mas ? filas.at(-1)?.id : null;
+      const pagina = await this.servicio.consultar<Arqueo[]>('diferencias', { antes_de });
+      this.diferencias.set([...(mas ? filas : []), ...pagina.slice(0, 25)]);
+      this.diferenciaSiguiente.set(pagina.length > 25);
+    });
+  }
+
+  async abrirMovimiento(mov: Movimiento): Promise<void> {
+    this.seleccionado.set(mov);
+    this.historial.set([]);
+    this.formulario.set(null);
+    await this.ejecutar(async () => {
+      this.historial.set(await this.servicio.consultar<Evento[]>('historial', { id: mov.id }));
+    });
+  }
+
+  operarMovimiento(accion: 'recibir' | 'reversar', mov: Movimiento): void {
+    this.nuevo(accion, mov.moneda);
+    this.entrada.cuenta_id = mov.cuenta_id;
+    this.entrada.origen = accion === 'recibir' ? mov.origen : mov.destino;
+    this.entrada.importe = mov.importe;
+  }
+
+  abrirJustificacion(arqueo: Arqueo): void {
+    this.arqueoSeleccionado.set(arqueo);
+    this.nuevo('justificar', arqueo.moneda);
+  }
+
+  necesitaBanco(accion: Escritura): boolean {
+    return (accion === 'recibir' && this.entrada.origen === 'BOVEDA')
+      || ((accion === 'entregar' || accion === 'reversar') && this.entrada.origen === 'BANCO');
+  }
+
+  limpiarBanco(): void {
+    this.bancos.set([]);
+    this.bancoBuscado.set(false);
+    this.entrada.banco_movimiento_id = null;
+  }
+
+  async buscarBanco(): Promise<void> {
+    this.limpiarBanco();
+    await this.ejecutar(async () => {
+      this.bancos.set(await this.servicio.consultar<MovimientoBanco[]>('buscar_banco',
+        { cuenta_id: this.entrada.cuenta_id, evidencia: this.referenciaBanco }));
+      this.bancoBuscado.set(true);
+    });
+  }
+
+  compatible(banco: MovimientoBanco, accion: Escritura): boolean {
+    return !banco.cotejado && banco.monto === this.entrada.importe
+      && banco.tipo === (accion === 'recibir' ? 'Ingreso' : 'Egreso');
+  }
+
+  async guardar(accion: Escritura): Promise<void> {
+    if (!this.permiso() || this.ocupado()) return;
+    const e = this.entrada;
+    const datos: Record<string, unknown> = {
+      moneda: e.moneda, importe: e.importe, evidencia: e.evidencia.trim(), motivo: e.motivo.trim(),
+      observacion: e.observacion.trim(), receptor: e.receptor || null, cuenta_id: e.cuenta_id,
+      banco_movimiento_id: this.necesitaBanco(accion) ? e.banco_movimiento_id : null,
+    };
+    if (accion === 'entregar') {
+      datos['origen'] = e.origen;
+      datos['destino'] = e.origen === 'BOVEDA' ? 'BANCO' : 'BOVEDA';
+    }
+    if (accion === 'recibir' || accion === 'reversar') datos['id'] = this.seleccionado()?.id;
+    if (accion === 'justificar') datos['id'] = this.arqueoSeleccionado()?.id;
+    if (accion === 'arqueo' && e.denominaciones.trim()) {
+      try {
+        const mapa: Record<string, number> = {};
+        for (const campo of e.denominaciones.trim().split(/[,\n]/)) {
+          const partes = /^(\d{1,4}(?:\.\d{1,2})?)\s*:\s*(\d{1,7})$/.exec(campo.trim());
+          if (!partes) throw new Error();
+          const unidad = Number(partes[1]).toString();
+          if (Object.hasOwn(mapa, unidad)) throw new Error();
+          mapa[unidad] = Number(partes[2]);
+        }
+        datos['denominaciones'] = mapa;
+      } catch {
+        this.error.set('Use una denominación y cantidad por entrada. Ejemplo 100:5, 20:2.');
+        return;
+      }
+    }
+    await this.enviar({ accion, datos, clave: crypto.randomUUID() });
+  }
+
+  async reintentar(orden: Orden): Promise<void> { await this.enviar(orden); }
+
+  async exportar(): Promise<void> {
+    const filtros = { ...this.filtros };
+    await this.ejecutar(async () => {
+      const limite = 500;
+      const filas: Movimiento[] = [];
+      let cursor: number | null = null;
+      for (;;) {
+        const pagina: Movimiento[] = await this.servicio.consultar('movimientos', { ...filtros, antes_de: cursor });
+        filas.push(...pagina.slice(0, PAGINA));
+        if (filas.length > limite || (filas.length === limite && pagina.length > PAGINA)) {
+          throw new Error('El período supera los 500 movimientos. Acote los filtros para exportar.');
+        }
+        if (pagina.length <= PAGINA) break;
+        cursor = filas.at(-1)!.id;
+      }
+      if (!filas.length) throw new Error('No hay movimientos para exportar con esos filtros.');
+      const xlsx = await import('xlsx');
+      const libro = xlsx.utils.book_new();
+      for (const moneda of this.monedas) {
+        const datos = filas.filter(f => f.moneda === moneda).map(f => ({
+          'Identificador interno': this.codigo(f.id), Fecha: f.fecha, 'Registro Lima': this.enLima(f.registrado_at),
+          Origen: this.ubicacion(f.origen), Destino: this.ubicacion(f.destino), Moneda: moneda, Importe: f.importe,
+          Estado: this.etiquetaEstado(f.estado), Responsable: f.nombre_responsable ?? f.responsable,
+          Receptor: f.nombre_receptor ?? f.receptor, Cuenta: f.cuenta, 'Operación bancaria': f.referencia_bancaria,
+          'Recepción Lima': f.recibido_at ? this.enLima(f.recibido_at) : '',
+          'Compensa a': f.revierte_id ? this.codigo(f.revierte_id) : '',
+          Motivo: f.motivo, Evidencia: f.evidencia, Observación: f.observacion,
+        }));
+        if (datos.length) xlsx.utils.book_append_sheet(libro, xlsx.utils.json_to_sheet(datos), 'Traslados ' + moneda);
+      }
+      xlsx.writeFile(libro, 'Boveda_Traslados_Internos.xlsx');
+    });
+  }
+
+  codigo(id: number): string { return 'BV-' + id.toString().padStart(6, '0'); }
+  ubicacion(valor: Ubicacion): string { return valor === 'BOVEDA' ? 'Bóveda' : 'Banco'; }
+  etiquetaEstado(valor: Movimiento['estado']): string { return valor === 'RECIBIDO' ? 'Recibido' : 'En tránsito'; }
+
+  private enLima(fecha: string): string {
+    return new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', dateStyle: 'short', timeStyle: 'short' })
+      .format(new Date(fecha));
+  }
+
+  private async enviar(orden: Orden): Promise<void> {
+    if (this.ocupado()) return;
+    let guardado = false;
+    await this.ejecutar(async () => {
+      try {
+        await this.servicio.consultar(orden.accion, orden.datos, orden.clave);
+        this.incierta.set(null);
+        guardado = true;
+        this.formulario.set(null);
+        this.entrada = this.nuevaEntrada();
+      } catch (error) {
+        this.incierta.set(error instanceof SolicitudIncierta ? orden : null);
+        throw error;
+      }
+    });
+    if (!guardado) return;
+    await this.actualizar();
+    if (this.vista() === 'movimientos') await this.buscar();
+    if (this.vista() === 'diferencias') await this.buscarDiferencias();
+    this.aviso.set('Operación registrada.');
+  }
+
+  private async ejecutar(tarea: () => Promise<void>): Promise<void> {
+    this.ocupado.set(true);
+    this.error.set('');
+    this.aviso.set('');
+    try { await tarea(); }
+    catch (err) { this.error.set(err instanceof Error ? err.message : 'No se pudo completar la operación.'); }
+    finally { this.ocupado.set(false); }
+  }
+
+  private nuevaEntrada() {
+    return {
+      moneda: 'PEN' as Moneda, importe: null as number | null, origen: 'BOVEDA' as Ubicacion,
+      cuenta_id: null as number | null, banco_movimiento_id: null as number | null, receptor: '',
+      motivo: '', evidencia: '', observacion: '', denominaciones: '',
+    };
+  }
+}

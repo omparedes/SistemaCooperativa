@@ -1,0 +1,222 @@
+<section class="modulo" aria-labelledby="titulo-boveda">
+  <header class="cabecera">
+    <div><p class="ruta">Caja e Ingresos / Bóveda</p><h1 id="titulo-boveda">Gestión de Bóveda</h1>
+      <p>Custodia, traslados internos y recuentos físicos · Hora de Lima</p></div>
+    <button type="button" [disabled]="ocupado()" (click)="actualizar()">Actualizar saldos</button>
+  </header>
+
+  @if (panel(); as p) {
+    <nav aria-label="Vistas de Bóveda" class="tabs">
+      <button type="button" [attr.aria-current]="vista()==='custodia' ? 'page' : null" [disabled]="ocupado()" (click)="abrir('custodia')">Custodia</button>
+      <button type="button" [attr.aria-current]="vista()==='movimientos' ? 'page' : null" [disabled]="ocupado()" (click)="abrir('movimientos')">Movimientos</button>
+      <button type="button" [attr.aria-current]="vista()==='diferencias' ? 'page' : null" [disabled]="ocupado()" (click)="abrir('diferencias')">Diferencias de arqueo</button>
+    </nav>
+    @if (!p.habilitado) { <p class="mensaje alerta">Solo consulta. La administración suspendió las escrituras de Bóveda.</p> }
+    <p class="mensaje alerta">Caja → Bóveda y Bóveda → Caja están bloqueados hasta validar el efectivo disponible de Caja en el servidor.</p>
+  }
+  @if (error()) { <p class="mensaje error" role="alert">{{ error() }}</p> }
+  @if (aviso()) { <p class="mensaje exito" role="status">{{ aviso() }}</p> }
+  @if (ocupado()) { <p class="mensaje" role="status">Procesando…</p> }
+  @if (incierta(); as orden) {
+    <div class="mensaje alerta">
+      <p>La última respuesta quedó pendiente. Reintente la misma solicitud antes de registrar otra operación.</p>
+      <button type="button" [disabled]="ocupado()" (click)="reintentar(orden)">Reintentar misma solicitud</button>
+    </div>
+  }
+
+  @if (panel(); as p) {
+    @if (vista()==='custodia') {
+      <div class="tarjetas-saldo">
+        @for (s of p.saldos; track s.moneda) {
+          <article class="tarjeta" [attr.aria-label]="'Custodia ' + s.moneda">
+            <header class="seccion"><h2>Custodia {{ s.moneda }}</h2><span>{{ s.fecha_apertura ?? 'Sin apertura confirmada' }}</span></header>
+            <p class="saldo">
+              @if (s.saldo === null) { Saldo no confirmado }
+              @else { {{ s.moneda }} {{ s.saldo | number:'1.2-2' }} }
+            </p>
+            <dl class="datos">
+              <div><dt>Saldo inicial confirmado</dt><dd>{{ s.inicial === null ? 'Pendiente' : (s.inicial | number:'1.2-2') }}</dd></div>
+              <div><dt>Entradas recibidas</dt><dd>{{ s.entradas | number:'1.2-2' }}</dd></div>
+              <div><dt>Salidas entregadas</dt><dd>{{ s.salidas | number:'1.2-2' }}</dd></div>
+              <div><dt>Entregas en tránsito</dt><dd>{{ s.pendientes }} · {{ s.transito | number:'1.2-2' }}</dd></div>
+              <div><dt>Diferencias por justificar</dt><dd>{{ s.diferencias }}</dd></div>
+            </dl>
+            @if (s.evidencia_apertura) { <p>Evidencia de apertura · {{ s.evidencia_apertura }}</p> }
+            @if (s.ultimo_arqueo; as a) {
+              <p>Último arqueo · {{ a.registrado_at | date:'dd/MM/yyyy HH:mm':horaLima }} · Contado {{ a.contado | number:'1.2-2' }}
+                · Diferencia {{ a.diferencia | number:'1.2-2' }}</p>
+            } @else { <p>Sin arqueos registrados.</p> }
+            <div class="acciones">
+              @if (s.saldo === null) {
+                <button class="primario" type="button" [disabled]="!permiso() || ocupado()" (click)="nuevo('apertura', s.moneda)">Confirmar apertura {{ s.moneda }}</button>
+              } @else {
+                <button class="primario" type="button" [disabled]="!permiso() || ocupado()" (click)="nuevo('entregar', s.moneda)">Registrar entrega {{ s.moneda }}</button>
+                <button type="button" [disabled]="!permiso() || ocupado()" (click)="nuevo('arqueo', s.moneda)">Registrar arqueo {{ s.moneda }}</button>
+              }
+            </div>
+          </article>
+        }
+      </div>
+      @if (!p.custodios.length && p.habilitado) {
+        <p class="mensaje">Para entregar efectivo debe existir otro Administrador activo que pueda recibirlo.</p>
+      }
+    }
+
+    @if (vista()==='movimientos') {
+      <article class="tarjeta">
+        <header class="seccion"><h2>Traslados internos</h2>
+          <button type="button" [disabled]="ocupado()" (click)="exportar()">Exportar Excel</button></header>
+        <form class="campos filtros" (ngSubmit)="buscar()">
+          <label>Desde<input type="date" name="desde" [(ngModel)]="filtros.desde" required></label>
+          <label>Hasta<input type="date" name="hasta" [(ngModel)]="filtros.hasta" required></label>
+          <label>Responsable<select name="responsable" [(ngModel)]="filtros.responsable">
+            <option value="">Todos</option>@for (r of p.responsables; track r.id) { <option [value]="r.id">{{ r.nombre }}</option> }
+          </select></label>
+          <label>Origen<select name="origenFiltro" [(ngModel)]="filtros.origen"><option value="">Todos</option><option value="BOVEDA">Bóveda</option><option value="BANCO">Banco</option></select></label>
+          <label>Destino<select name="destinoFiltro" [(ngModel)]="filtros.destino"><option value="">Todos</option><option value="BOVEDA">Bóveda</option><option value="BANCO">Banco</option></select></label>
+          <label>Estado<select name="estado" [(ngModel)]="filtros.estado"><option value="">Todos</option><option value="EN_TRANSITO">En tránsito</option><option value="RECIBIDO">Recibido</option></select></label>
+          <label>Moneda<select name="monedaFiltro" [(ngModel)]="filtros.moneda"><option value="">Todas</option><option>PEN</option><option>USD</option></select></label>
+          <button class="primario" type="submit" [disabled]="ocupado()">Buscar</button>
+        </form>
+        @if (consultado()) {
+          <div class="tabla"><table>
+            <thead><tr><th>Movimiento</th><th>Fecha efectiva</th><th>Origen → destino</th><th>Importe</th><th>Responsable</th><th>Receptor</th><th>Estado</th></tr></thead>
+            <tbody>
+              @for (m of movimientos(); track m.id) {
+                <tr><th scope="row"><button type="button" class="enlace" [disabled]="ocupado()" (click)="abrirMovimiento(m)">{{ codigo(m.id) }}</button></th>
+                  <td>{{ m.fecha }}</td><td>{{ ubicacion(m.origen) }} → {{ ubicacion(m.destino) }}</td>
+                  <td>{{ m.moneda }} {{ m.importe | number:'1.2-2' }}</td>
+                  <td>{{ m.nombre_responsable ?? 'Usuario registrado' }}</td><td>{{ m.nombre_receptor ?? 'Usuario registrado' }}</td>
+                  <td>{{ etiquetaEstado(m.estado) }}</td></tr>
+              } @empty { <tr><td colspan="7">No hay traslados para los filtros seleccionados.</td></tr> }
+            </tbody>
+          </table></div>
+          @if (siguiente()) { <button type="button" [disabled]="ocupado()" (click)="buscar(true)">Ver más movimientos</button> }
+        }
+      </article>
+      @if (seleccionado(); as m) {
+        <article class="tarjeta">
+          <header class="seccion"><h2>{{ codigo(m.id) }} · {{ etiquetaEstado(m.estado) }}</h2>
+            <div class="acciones">
+              @if (m.estado==='EN_TRANSITO' && m.receptor===p.actor) {
+                <button class="primario" type="button" [disabled]="!permiso() || ocupado()" (click)="operarMovimiento('recibir',m)">Confirmar recepción</button>
+              }
+              @if (m.estado==='RECIBIDO' && !m.revierte_id && !m.compensacion_id) {
+                <button type="button" [disabled]="!permiso() || ocupado()" (click)="operarMovimiento('reversar',m)">Registrar compensación</button>
+              }
+            </div></header>
+          <dl class="datos">
+            <div><dt>Cuenta</dt><dd>{{ m.cuenta }}</dd></div>
+            <div><dt>Referencia bancaria</dt><dd>{{ m.referencia_bancaria ?? 'Pendiente de cotejo' }}</dd></div>
+            <div><dt>Registro</dt><dd>{{ m.registrado_at | date:'dd/MM/yyyy HH:mm':horaLima }}</dd></div>
+            <div><dt>Recepción</dt><dd>{{ m.recibido_at ? (m.recibido_at | date:'dd/MM/yyyy HH:mm':horaLima) : 'Pendiente' }}</dd></div>
+          </dl>
+          <p>{{ m.motivo }} · {{ m.evidencia }}</p>
+          @if (m.observacion) { <p>{{ m.observacion }}</p> }
+          @if (m.revierte_id) { <p>Compensa a {{ codigo(m.revierte_id) }}.</p> }
+          @if (m.compensacion_id) { <p>Compensación registrada · {{ codigo(m.compensacion_id) }}</p> }
+          <h3>Historial de custodia</h3>
+          <ul class="historial">
+            @for (e of historial(); track e.evento) {
+              <li>{{ e.evento === 'ENTREGA' ? (m.nombre_responsable ?? e.actor) : (m.nombre_receptor ?? e.actor) }}
+                · {{ e.evento === 'ENTREGA' ? 'Entrega' : 'Recepción' }}
+                · {{ e.registrado_at | date:'dd/MM/yyyy HH:mm':horaLima }} · {{ e.evidencia }}</li>
+            }
+          </ul>
+        </article>
+      }
+    }
+
+    @if (vista()==='diferencias') {
+      <article class="tarjeta"><h2>Diferencias de arqueo</h2><p>Los recuentos y sus justificaciones conservan el saldo de custodia.</p>
+        <div class="tabla"><table>
+          <thead><tr><th>Arqueo</th><th>Moneda</th><th>Esperado</th><th>Contado</th><th>Diferencia</th><th>Observación</th><th>Justificación</th></tr></thead>
+          <tbody>
+            @for (a of diferencias(); track a.id) {
+              <tr><th scope="row">{{ a.registrado_at | date:'dd/MM/yyyy HH:mm':horaLima }}</th><td>{{ a.moneda }}</td>
+                <td>{{ a.esperado | number:'1.2-2' }}</td><td>{{ a.contado | number:'1.2-2' }}</td>
+                <td>{{ a.diferencia | number:'1.2-2' }}</td><td>{{ a.observacion }}</td>
+                <td>
+                  @if (a.justificacion) { {{ a.justificacion }} · {{ a.evidencia_justificacion }} }
+                  @else if (a.responsable === p.actor) { Requiere otro Administrador }
+                  @else { <button type="button" class="enlace" [disabled]="!permiso() || ocupado()" (click)="abrirJustificacion(a)">Justificar</button> }
+                </td></tr>
+            } @empty { <tr><td colspan="7">No hay diferencias registradas.</td></tr> }
+          </tbody>
+        </table></div>
+        @if (diferenciaSiguiente()) { <button type="button" [disabled]="ocupado()" (click)="buscarDiferencias(true)">Ver más arqueos</button> }
+      </article>
+    }
+
+    @if (formulario(); as accion) {
+      <article class="tarjeta" id="form-boveda">
+        <header class="seccion"><h2>
+          @switch (accion) {
+            @case ('apertura') { Confirmar saldo inicial {{ entrada.moneda }} }
+            @case ('entregar') { Registrar entrega }
+            @case ('recibir') { Confirmar recepción }
+            @case ('reversar') { Registrar traslado compensatorio }
+            @case ('arqueo') { Registrar recuento {{ entrada.moneda }} }
+            @case ('justificar') { Justificar diferencia }
+          }
+        </h2><button type="button" [disabled]="ocupado() || !!incierta()" (click)="formulario.set(null)">Cerrar formulario</button></header>
+        @if (accion==='apertura') { <p>Consigne el efectivo contado y el acta de apertura. El registro confirmado queda asociado a esta moneda.</p> }
+        @if (accion==='reversar') { <p>Documente la entrega inversa efectiva. La operación original y su historial se conservan.</p> }
+        <form class="campos" #f="ngForm" (ngSubmit)="guardar(accion)">
+          @if (accion==='entregar') {
+            <label>Trayecto
+              <select name="origen" [(ngModel)]="entrada.origen" (ngModelChange)="limpiarBanco()">
+                <option value="BOVEDA">Bóveda → Banco</option><option value="BANCO">Banco → Bóveda</option>
+              </select>
+            </label>
+            <label>Cuenta {{ entrada.moneda }}<select name="cuenta" [(ngModel)]="entrada.cuenta_id" (ngModelChange)="limpiarBanco()" required>
+              <option [ngValue]="null">Seleccione</option>
+              @for (c of p.cuentas; track c.id) { @if (c.moneda===entrada.moneda) { <option [ngValue]="c.id">{{ c.nombre }}</option> } }
+            </select></label>
+          }
+          @if (accion==='entregar' || accion==='reversar') {
+            <label>Receptor designado<select name="receptor" [(ngModel)]="entrada.receptor" required>
+              <option value="">Seleccione otro Administrador</option>
+              @for (c of p.custodios; track c.id) { <option [value]="c.id">{{ c.nombre }}</option> }
+            </select></label>
+          }
+          @if (accion==='apertura' || accion==='entregar' || accion==='arqueo') {
+            <label>{{ accion==='entregar' ? 'Importe' : 'Efectivo contado' }} {{ entrada.moneda }}
+              <input type="number" name="importe" [(ngModel)]="entrada.importe" (ngModelChange)="entrada.banco_movimiento_id=null"
+                [min]="accion==='entregar' ? 0.01 : 0" max="999999999999.99" step="0.01" required></label>
+          }
+          @if (accion==='entregar' || accion==='reversar' || accion==='justificar') {
+            <label>Motivo<input name="motivo" [(ngModel)]="entrada.motivo" minlength="5" maxlength="500" required></label>
+          }
+          @if (accion!=='arqueo') {
+            <label>Referencia documental<input name="evidencia" [(ngModel)]="entrada.evidencia" minlength="5" maxlength="800" required></label>
+          }
+          @if (accion==='arqueo') {
+            <label>Denominaciones y cantidades<input name="denominaciones" [(ngModel)]="entrada.denominaciones" placeholder="Opcional · 100:5, 20:2"></label>
+          }
+          @if (accion==='arqueo' || accion==='entregar' || accion==='reversar') {
+            <label class="ancho">Observación<textarea name="observacion" [(ngModel)]="entrada.observacion" maxlength="2000"></textarea></label>
+          }
+          @if (necesitaBanco(accion)) {
+            <div class="ancho cotejo">
+              <p>Seleccione un movimiento ya registrado en el libro bancario.</p>
+              <div class="acciones"><label>Número exacto de operación<input name="referenciaBanco" [(ngModel)]="referenciaBanco"
+                (ngModelChange)="limpiarBanco()" maxlength="120"></label>
+                <button type="button" [disabled]="ocupado() || !entrada.cuenta_id || referenciaBanco.trim().length<2" (click)="buscarBanco()">Buscar en el libro bancario</button></div>
+              @if (bancoBuscado()) {
+                @for (b of bancos(); track b.id) {
+                  <label class="opcion-banco">
+                    <input type="radio" name="bancoElegido" [value]="b.id" [(ngModel)]="entrada.banco_movimiento_id" [disabled]="!compatible(b,accion)">
+                    {{ b.nro_operacion }} · {{ b.tipo }} · {{ b.fecha_operacion }} · {{ entrada.moneda }} {{ b.monto | number:'1.2-2' }}
+                    @if (b.cotejado) { · Ya cotejado }
+                  </label>
+                } @empty { <p>No se encontró esa operación en la cuenta seleccionada.</p> }
+              }
+            </div>
+          }
+          <button type="submit" class="primario" [disabled]="f.invalid || ocupado() || !permiso() || (necesitaBanco(accion) && !entrada.banco_movimiento_id)">Guardar {{ accion==='recibir' ? 'recepción' : 'registro' }}</button>
+        </form>
+      </article>
+    }
+  }
+</section>
