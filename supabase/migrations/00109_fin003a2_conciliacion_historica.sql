@@ -16,6 +16,7 @@ CREATE TABLE fin003a2_privado.cierres (
   moneda text NOT NULL CHECK (moneda IN ('PEN','USD')),
   alcance text NOT NULL,
   completo boolean NOT NULL,
+  base_folios text CHECK (base_folios IN ('TODOS_LOS_FOLIOS','SOLO_INDIVIDUALES')),
   documento text NOT NULL,
   importe numeric(16,2) CHECK (importe >= 0),
   esperado integer CHECK (esperado >= 0),
@@ -29,6 +30,8 @@ CREATE TABLE fin003a2_privado.expedientes (
   grupo text NOT NULL,
   version integer NOT NULL CHECK (version > 0),
   ids bigint[] NOT NULL CHECK (cardinality(ids) >= 2),
+  ids_activos bigint[] NOT NULL,
+  pagos_observados jsonb NOT NULL CHECK (jsonb_typeof(pagos_observados)='array'),
   confianza text NOT NULL,
   estado text NOT NULL CHECK (estado IN ('PENDIENTE','DISTINTAS','COINCIDENCIA','POSIBLE_DUPLICIDAD',
     'CORROBORADA','APLICACION_SALDO','INSUFICIENTE')),
@@ -148,31 +151,66 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
     GROUP BY 1,2,3,4,5,6
   ), vigentes AS (
     SELECT DISTINCT ON (c.clave) c.* FROM fin003a2_privado.cierres c ORDER BY c.clave,c.version DESC
-  ), metas AS (
-    SELECT m.mes,m.cantidad_esperada,m.monto_cierre_referencia,m.fuente_confirmacion,
-      m.confirmado_por,m.fecha_confirmacion,m.observacion
-    FROM public.recibos_historicos_metas m WHERE m.anio=2026 AND m.mes IS NOT NULL AND m.talonario_id IS NULL
-  ), fisicos AS (
+  ), metas AS MATERIALIZED (
+    SELECT m.mes,m.talonario_id,t.codigo_talonario,m.cantidad_esperada,m.monto_cierre_referencia,
+      m.fuente_confirmacion,m.confirmado_por,m.fecha_confirmacion,m.observacion
+    FROM public.recibos_historicos_metas m
+    LEFT JOIN public.recibos_historicos_talonarios t ON t.id=m.talonario_id
+    WHERE m.anio=2026 AND m.mes IS NOT NULL
+  ), por_talonario AS (
+    SELECT extract(month FROM r.fecha_recibo)::int AS mes,r.talonario_id,count(*) AS folios
+    FROM public.recibos_historicos r
+    WHERE r.fecha_recibo>=DATE '2026-01-01' AND r.fecha_recibo<DATE '2027-01-01'
+    GROUP BY 1,2
+  ), metas_talonario AS (
+    SELECT m.mes,count(*) AS talonarios,sum(m.cantidad_esperada) AS esperado,coalesce(sum(t.folios),0) AS folios
+    FROM metas m LEFT JOIN por_talonario t USING (mes,talonario_id)
+    WHERE m.talonario_id IS NOT NULL GROUP BY m.mes
+  ), folios AS (
     SELECT extract(month FROM f.fecha)::int AS mes,
-      count(*) FILTER (WHERE f.estado<>'BORRADOR') AS digitados,
-      count(*) FILTER (WHERE f.estado IN ('CONCILIADO_EXISTENTE','RECONOCIDO_FALTANTE','ANULADO')) AS revisados,
+      count(*) AS total_folios,
+      count(*) FILTER (WHERE f.fuente='FISICOS') AS folios_individuales,
+      count(*) FILTER (WHERE f.fuente='REGULARIZACIONES') AS folios_regularizacion,
+      count(*) FILTER (WHERE f.estado='BORRADOR') AS borradores,
+      count(*) FILTER (WHERE f.estado='ANULADO') AS anulados,
+      count(*) FILTER (WHERE f.estado NOT IN ('BORRADOR','ANULADO')) AS vigentes,
+      count(*) FILTER (WHERE f.estado='CONCILIADO_EXISTENTE' AND f.diferencia IS NULL) AS conciliados_vigentes,
+      count(*) FILTER (WHERE f.estado='RECONOCIDO_FALTANTE' OR
+        (f.estado='CONCILIADO_EXISTENTE' AND f.diferencia IS NULL)) AS revisados_vigentes,
+      count(*) FILTER (WHERE f.estado='CONCILIADO_EXISTENTE' AND f.diferencia IS NOT NULL) AS revisiones_desactualizadas,
       count(*) FILTER (WHERE f.estado IN ('REGISTRADO_PENDIENTE','OBSERVADO')) AS pendientes,
-      count(*) FILTER (WHERE f.estado NOT IN ('ANULADO','BORRADOR')) AS vigentes,
-      sum(f.importe) FILTER (WHERE f.estado NOT IN ('ANULADO','BORRADOR')) AS importe_vigente
-    FROM filas f WHERE f.fuente='FISICOS' GROUP BY 1
+      sum(f.importe) FILTER (WHERE f.fuente='FISICOS' AND f.estado NOT IN ('ANULADO','BORRADOR')) AS importe_individual
+    FROM filas f WHERE f.fuente IN ('FISICOS','REGULARIZACIONES') GROUP BY 1
+  ), comparables AS (
+    SELECT n.mes,coalesce(f.total_folios,0) AS total_folios,coalesce(f.folios_individuales,0) AS folios_individuales,
+      coalesce(f.folios_regularizacion,0) AS folios_regularizacion,coalesce(f.borradores,0) AS borradores,
+      coalesce(f.anulados,0) AS anulados,coalesce(f.vigentes,0) AS vigentes,coalesce(f.pendientes,0) AS pendientes,
+      coalesce(f.conciliados_vigentes,0) AS conciliados_vigentes,coalesce(f.revisados_vigentes,0) AS revisados_vigentes,
+      coalesce(f.revisiones_desactualizadas,0) AS revisiones_desactualizadas,
+      coalesce(m.cantidad_esperada,g.esperado,i.esperado,t.esperado) AS esperado,
+      CASE WHEN m.cantidad_esperada IS NOT NULL OR g.esperado IS NOT NULL THEN coalesce(f.total_folios,0)
+        WHEN i.esperado IS NOT NULL THEN coalesce(f.folios_individuales,0) ELSE t.folios END AS folios_comparados,
+      CASE WHEN m.cantidad_esperada IS NOT NULL THEN 'META_GLOBAL_TODOS'
+        WHEN g.esperado IS NOT NULL THEN 'REFERENCIA_TODOS'
+        WHEN i.esperado IS NOT NULL THEN 'REFERENCIA_INDIVIDUALES'
+        WHEN t.esperado IS NOT NULL THEN 'TALONARIOS_CON_META' END AS meta_ambito,
+      CASE WHEN m.cantidad_esperada IS NULL AND g.esperado IS NULL AND i.esperado IS NULL
+        THEN t.talonarios END AS talonarios_meta,
+      i.importe AS importe_cierre,
+      CASE WHEN i.importe IS NOT NULL THEN i.importe-coalesce(f.importe_individual,0) END AS diferencia_importe,
+      m.monto_cierre_referencia AS importe_legado_alcance_desconocido
+    FROM generate_series(1,12) n(mes) LEFT JOIN folios f USING (mes)
+    LEFT JOIN metas m ON m.mes=n.mes AND m.talonario_id IS NULL
+    LEFT JOIN metas_talonario t ON t.mes=n.mes
+    LEFT JOIN vigentes g ON g.mes=n.mes AND g.fuente='FISICOS' AND g.moneda='PEN'
+      AND g.completo AND g.base_folios='TODOS_LOS_FOLIOS'
+    LEFT JOIN vigentes i ON i.mes=n.mes AND i.fuente='FISICOS' AND i.moneda='PEN'
+      AND i.completo AND i.base_folios='SOLO_INDIVIDUALES'
   ), meses AS (
-    SELECT n.mes,coalesce(f.digitados,0) AS digitados,coalesce(f.revisados,0) AS revisados,
-      coalesce(f.pendientes,0) AS pendientes,coalesce(m.cantidad_esperada,c.esperado) AS esperado,
-      coalesce(m.monto_cierre_referencia,c.importe) AS importe_cierre,
-      CASE WHEN m.monto_cierre_referencia IS NOT NULL OR c.importe IS NOT NULL
-        THEN coalesce(m.monto_cierre_referencia,c.importe)-coalesce(f.importe_vigente,0) END AS diferencia_importe,
-      CASE WHEN m.cantidad_esperada IS NOT NULL OR c.esperado IS NOT NULL
-        THEN coalesce(m.cantidad_esperada,c.esperado)-coalesce(f.digitados,0) END AS diferencia_cantidad,
-      CASE WHEN coalesce(m.cantidad_esperada,c.esperado)>0
-        THEN round(100.0*coalesce(f.digitados,0)/coalesce(m.cantidad_esperada,c.esperado),1) END AS avance_digitacion,
-      CASE WHEN f.digitados>0 THEN round(100.0*f.revisados/f.digitados,1) END AS avance_revision
-    FROM generate_series(1,12) n(mes) LEFT JOIN fisicos f USING (mes) LEFT JOIN metas m USING (mes)
-    LEFT JOIN vigentes c ON c.mes=n.mes AND c.fuente='FISICOS' AND c.moneda='PEN' AND c.completo
+    SELECT c.*,c.esperado-c.folios_comparados AS diferencia_cantidad,
+      CASE WHEN c.esperado>0 THEN round(100.0*c.folios_comparados/c.esperado,1) END AS avance_digitacion,
+      CASE WHEN c.vigentes>0 THEN round(100.0*c.revisados_vigentes/c.vigentes,1) END AS avance_revision
+    FROM comparables c
   )
   SELECT jsonb_build_object('meses',(SELECT jsonb_agg(to_jsonb(m) ORDER BY m.mes) FROM meses m),
     'fuentes',coalesce((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.mes,a.fuente,a.origen,a.estado) FROM agregados a),'[]'),
@@ -180,7 +218,7 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
     'metas',coalesce((SELECT jsonb_agg(to_jsonb(m) ORDER BY m.mes) FROM metas m),'[]'),
     'referencias',coalesce((SELECT jsonb_agg(
       jsonb_build_object('mes',c.mes,'fuente',c.fuente,'moneda',c.moneda,'alcance',c.alcance,
-        'documento',c.documento,'importe',c.importe,'esperado',c.esperado,'version',c.version)
+        'documento',c.documento,'importe',c.importe,'esperado',c.esperado,'version',c.version,'base_folios',c.base_folios)
       ORDER BY c.mes,c.fuente,c.moneda) FROM vigentes c WHERE c.completo),'[]'))
 $$;
 
@@ -243,34 +281,33 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
 $$;
 
 -- FIN-003A.1 conserva su identificador mes-mínimo y su regla de agrupación.
-CREATE FUNCTION fin003a2_privado.grupos(p_mes integer, p_grupo text DEFAULT NULL)
+CREATE FUNCTION fin003a2_privado.grupos(p_mes integer, p_grupo text DEFAULT NULL, p_pagina integer DEFAULT NULL)
 RETURNS TABLE(grupo text, ids bigint[], confianza text, estado text, version integer, desactualizado boolean,
-  huella text, pagos jsonb, motivo text)
+  huella text, pagos jsonb, motivo text, ids_activos bigint[], relacionados jsonb)
 LANGUAGE sql STABLE SET search_path = '' AS $$
-  WITH limites AS (
-    SELECT make_date(2026,coalesce(p_mes,1),1) AS desde,
-      CASE WHEN p_mes IS NULL THEN DATE '2027-01-01'
-        ELSE (make_date(2026,p_mes,1)+interval '1 month')::date END AS hasta
-  ), base AS (
+  WITH base AS (
     SELECT p.id,(p.fecha_pago AT TIME ZONE 'America/Lima')::date AS dia,p.monto_total,p.metodo_pago,
       CASE WHEN p.socio_id IS NOT NULL THEN 'SOC:'||p.socio_id
         WHEN p.inquilino_id IS NOT NULL THEN 'INQ:'||p.inquilino_id ELSE 'SIN_PERSONA' END AS pagador
-    FROM public.pagos p CROSS JOIN limites l WHERE p.deleted_at IS NULL
-      AND p.fecha_pago>=l.desde::timestamp AT TIME ZONE 'America/Lima'
-      AND p.fecha_pago<l.hasta::timestamp AT TIME ZONE 'America/Lima'
-  ), actuales AS (
+    FROM public.pagos p WHERE p.deleted_at IS NULL
+      AND p.fecha_pago>=TIMESTAMPTZ '2026-01-01 00:00:00-05'
+      AND p.fecha_pago<TIMESTAMPTZ '2027-01-01 00:00:00-05'
+  ), actuales AS MATERIALIZED (
     SELECT to_char(b.dia,'YYYY-MM')||'-'||min(b.id) AS grupo,array_agg(b.id ORDER BY b.id) AS ids
     FROM base b GROUP BY b.dia,b.pagador,b.monto_total,b.metodo_pago HAVING count(*)>1
-  ), guardados AS (
-    SELECT DISTINCT ON (e.grupo) e.* FROM fin003a2_privado.expedientes e
-    WHERE (p_mes IS NULL OR substring(e.grupo,6,2)::int=p_mes) AND (p_grupo IS NULL OR e.grupo=p_grupo)
+  ), guardados AS MATERIALIZED (
+    SELECT DISTINCT ON (e.grupo) e.grupo,e.ids,e.version,e.estado,e.huella,e.confianza
+    FROM fin003a2_privado.expedientes e
     ORDER BY e.grupo,e.version DESC
   ), miembros AS MATERIALIZED (
     SELECT coalesce(a.grupo,g.grupo) AS grupo,
       ARRAY(SELECT DISTINCT u.id FROM unnest(coalesce(a.ids,'{}')||coalesce(g.ids,'{}')) u(id) ORDER BY u.id) AS ids,
       a.ids AS activos,g.version,g.estado,g.huella AS huella_anterior,g.confianza AS confianza_anterior
     FROM actuales a FULL JOIN guardados g USING (grupo)
-    WHERE p_grupo IS NULL OR coalesce(a.grupo,g.grupo)=p_grupo
+    WHERE (p_grupo IS NULL OR coalesce(a.grupo,g.grupo)=p_grupo)
+      AND (p_mes IS NULL OR substring(coalesce(a.grupo,g.grupo),6,2)::int=p_mes)
+    ORDER BY CASE WHEN substring(coalesce(a.grupo,g.grupo),6,2)='06' THEN 0 ELSE 1 END,coalesce(a.grupo,g.grupo)
+    LIMIT CASE WHEN p_pagina IS NOT NULL THEN 26 END OFFSET coalesce(p_pagina,0)
   ), detalles AS MATERIALIZED (
     SELECT m.grupo,j.id,j.id=ANY(m.activos) AS actual,
       coalesce(fin003a2_privado.pago(j.id),jsonb_build_object('id',j.id,'ausente',true)) AS pago
@@ -287,7 +324,8 @@ LANGUAGE sql STABLE SET search_path = '' AS $$
         FILTER (WHERE d.actual) AS cautela
     FROM detalles d GROUP BY d.grupo
   ), resultado AS (
-    SELECT m.grupo,m.ids,m.version,coalesce(m.estado,'PENDIENTE') AS estado,c.pagos,
+    SELECT m.grupo,m.ids,coalesce(m.activos,ARRAY[]::bigint[]) AS ids_activos,
+      m.version,coalesce(m.estado,'PENDIENTE') AS estado,c.pagos,
       md5(jsonb_build_array(m.activos,c.pagos)::text) AS huella,m.huella_anterior,
       CASE WHEN c.vigentes=0 THEN m.confianza_anterior
         WHEN c.sin_persona OR c.con_detalle=0 THEN 'INDETERMINADA'
@@ -305,7 +343,19 @@ LANGUAGE sql STABLE SET search_path = '' AS $$
     FROM miembros m JOIN calificacion c USING (grupo)
   )
   SELECT r.grupo,r.ids,r.confianza,r.estado,coalesce(r.version,0),
-    r.version IS NOT NULL AND r.huella IS DISTINCT FROM r.huella_anterior,r.huella,r.pagos,r.motivo
+    r.version IS NOT NULL AND r.huella IS DISTINCT FROM r.huella_anterior,r.huella,r.pagos,r.motivo,r.ids_activos,
+    coalesce((
+      SELECT jsonb_agg(jsonb_build_object('grupo',x.grupo,'vigente',x.vigente,
+        'version',x.version,'pagos_compartidos',x.compartidos) ORDER BY x.grupo)
+      FROM (
+        SELECT coalesce(a.grupo,g.grupo) AS grupo,a.grupo IS NOT NULL AS vigente,coalesce(g.version,0) AS version,
+          ARRAY(SELECT j.id FROM unnest(r.ids) j(id) WHERE j.id=ANY(coalesce(a.ids,'{}')||coalesce(g.ids,'{}'))) AS compartidos
+        FROM actuales a FULL JOIN guardados g USING (grupo)
+        WHERE coalesce(a.grupo,g.grupo)<>r.grupo AND (
+          (g.ids IS NOT NULL AND r.ids && g.ids) OR (r.version IS NOT NULL AND r.ids && a.ids)
+        )
+      ) x
+    ),'[]')
   FROM resultado r
 $$;
 
@@ -320,11 +370,13 @@ DECLARE
   v_grupo text;
   v_clave text;
   v_version integer;
+  v_pagina_grupos integer;
   v_esperado integer;
   v_importe numeric;
   v_moneda text;
   v_alcance text;
   v_completo boolean;
+  v_base_folios text;
   v_documento text;
   v_evidencia text;
   v_observacion text;
@@ -383,6 +435,7 @@ BEGIN
     v_alcance := nullif(btrim(p_datos->>'alcance'),'');
     v_documento := nullif(btrim(p_datos->>'documento'),'');
     v_completo := (p_datos->>'completo')::boolean;
+    v_base_folios := nullif(p_datos->>'base_folios','');
     v_importe := (p_datos->>'importe')::numeric;
     v_esperado := (p_datos->>'esperado')::integer;
     IF v_mes IS NULL OR v_fuente IS NULL OR v_fuente NOT IN
@@ -392,11 +445,13 @@ BEGIN
       OR coalesce(length(v_documento),0) NOT BETWEEN 3 AND 220
       OR coalesce(length(v_evidencia),0)<3
       OR (v_importe IS NOT NULL AND (v_importe<0 OR v_importe>=100000000000000 OR round(v_importe,2)<>v_importe))
-      OR v_esperado<0 THEN
+      OR v_esperado<0
+      OR (v_base_folios IS NOT NULL AND (v_base_folios NOT IN ('TODOS_LOS_FOLIOS','SOLO_INDIVIDUALES')
+        OR v_fuente<>'FISICOS' OR NOT v_completo)) THEN
       RAISE EXCEPTION 'Complete el alcance, la fuente y la evidencia. Los valores conocidos deben ser válidos.'
         USING ERRCODE='22023';
     END IF;
-    v_clave := jsonb_build_array(v_mes,v_fuente,v_moneda,v_completo,
+    v_clave := jsonb_build_array(v_mes,v_fuente,v_moneda,v_completo,v_base_folios,
       CASE WHEN NOT v_completo THEN fin002b_privado.normalizar(v_alcance) END)::text;
     IF p_datos->>'clave' IS NOT NULL AND p_datos->>'clave'<>v_clave THEN
       RAISE EXCEPTION 'El período, la fuente, la moneda y la identidad del alcance son fijos por referencia.' USING ERRCODE='22023';
@@ -406,17 +461,23 @@ BEGIN
     IF v_version IS DISTINCT FROM (p_datos->>'version')::integer THEN
       RAISE EXCEPTION 'La referencia ya existe o cambió. Vuelva a cargarla.' USING ERRCODE='40001';
     END IF;
-    INSERT INTO fin003a2_privado.cierres (clave,version,mes,fuente,moneda,alcance,completo,documento,importe,
+    INSERT INTO fin003a2_privado.cierres (clave,version,mes,fuente,moneda,alcance,completo,base_folios,documento,importe,
       esperado,observacion,evidencia,actor)
-    VALUES (v_clave,v_version+1,v_mes,v_fuente,v_moneda,v_alcance,v_completo,v_documento,v_importe,
+    VALUES (v_clave,v_version+1,v_mes,v_fuente,v_moneda,v_alcance,v_completo,v_base_folios,v_documento,v_importe,
       v_esperado,v_observacion,v_evidencia,auth.uid())
     RETURNING to_jsonb(cierres) INTO v_resultado;
   WHEN 'grupos' THEN
+    IF v_estado IS NULL AND nullif(p_datos->>'confianza','') IS NULL AND nullif(btrim(p_datos->>'pagador'),'') IS NULL
+      AND nullif(btrim(p_datos->>'puesto'),'') IS NULL AND nullif(btrim(p_datos->>'metodo'),'') IS NULL
+      AND nullif(p_datos->>'origen','') IS NULL THEN
+      v_pagina_grupos := v_offset;
+    END IF;
     SELECT coalesce(jsonb_agg(to_jsonb(q) ORDER BY q.prioridad,q.grupo),'[]') INTO v_resultado
     FROM (
       SELECT g.grupo,g.confianza,g.estado,g.version,g.desactualizado,cardinality(g.ids) AS cantidad,g.motivo,
+        cardinality(g.ids_activos)>0 AS agrupacion_vigente,g.relacionados,
         CASE WHEN substring(g.grupo,6,2)='06' THEN 0 ELSE 1 END AS prioridad
-      FROM fin003a2_privado.grupos(v_mes) g
+      FROM fin003a2_privado.grupos(v_mes,NULL,v_pagina_grupos) g
       WHERE (v_estado IS NULL OR g.estado=v_estado)
         AND (nullif(p_datos->>'confianza','') IS NULL OR g.confianza=p_datos->>'confianza')
         AND EXISTS (
@@ -428,7 +489,7 @@ BEGIN
             AND (nullif(btrim(p_datos->>'metodo'),'') IS NULL OR lower(p->>'metodo')=lower(btrim(p_datos->>'metodo')))
             AND (nullif(p_datos->>'origen','') IS NULL OR p->>'origen'=p_datos->>'origen')
         )
-      ORDER BY prioridad,g.grupo LIMIT 26 OFFSET v_offset
+      ORDER BY prioridad,g.grupo LIMIT 26 OFFSET CASE WHEN v_pagina_grupos IS NULL THEN v_offset ELSE 0 END
     ) q;
   WHEN 'expediente', 'guardar_expediente' THEN
     IF v_grupo IS NULL OR v_grupo !~ '^2026-(0[1-9]|1[0-2])-[0-9]+$' THEN
@@ -452,15 +513,16 @@ BEGIN
         v_datos.huella IS DISTINCT FROM p_datos->>'huella' THEN
         RAISE EXCEPTION 'El expediente o sus pagos cambiaron. Vuelva a abrirlo.' USING ERRCODE='40001';
       END IF;
-      INSERT INTO fin003a2_privado.expedientes (grupo,version,ids,confianza,estado,observacion,evidencia,huella,actor)
-      VALUES (v_grupo,v_datos.version+1,v_datos.ids,v_datos.confianza,v_estado,v_observacion,
+      INSERT INTO fin003a2_privado.expedientes (grupo,version,ids,ids_activos,pagos_observados,
+        confianza,estado,observacion,evidencia,huella,actor)
+      VALUES (v_grupo,v_datos.version+1,v_datos.ids,v_datos.ids_activos,v_datos.pagos,v_datos.confianza,v_estado,v_observacion,
         v_evidencia,v_datos.huella,auth.uid());
       v_datos.version := v_datos.version+1;
       v_datos.estado := v_estado;
       v_datos.desactualizado := false;
     END IF;
-    SELECT to_jsonb(v_datos)||jsonb_build_object('historial',
-      coalesce(jsonb_agg(to_jsonb(h)-ARRAY['ids','huella','grupo'] ORDER BY h.version DESC),'[]'))
+    SELECT to_jsonb(v_datos)||jsonb_build_object('agrupacion_vigente',cardinality(v_datos.ids_activos)>0,'historial',
+      coalesce(jsonb_agg(to_jsonb(h)-ARRAY['huella','grupo'] ORDER BY h.version DESC),'[]'))
     INTO v_resultado FROM (
       SELECT * FROM fin003a2_privado.expedientes e WHERE e.grupo=v_grupo ORDER BY e.version DESC LIMIT 26 OFFSET v_offset
     ) h;

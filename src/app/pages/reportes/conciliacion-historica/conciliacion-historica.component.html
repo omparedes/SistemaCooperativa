@@ -74,20 +74,42 @@
     @case ('panel') {
       @if (panel()) {
         <article class="tarjeta">
-          <h2>Avance mensual</h2>
-          <p>La digitación compara recibos físicos registrados con los esperados. La revisión usa los recibos ya digitados.</p>
+          <h2>Cobertura de folios por mes</h2>
+          <p>La cobertura de talonarios incluye los folios ya capturados, incluso borradores y anulados. El avance usa los folios del mismo ámbito que la meta.</p>
           <div class="tabla">
             <table>
-              <thead><tr><th>Mes</th><th>Físicos<br>digitados</th><th>Físicos<br>esperados</th><th>Físicos<br>pendientes</th>
-                <th>Digitación</th><th>Revisión</th><th>RIB<br>vigentes</th><th>RIB<br>anulados</th>
-                <th>Coincidencias<br>documentales</th><th>Diferencias<br>y pendientes</th></tr></thead>
+              <thead><tr><th>Mes</th><th>Individuales</th><th>Regularizaciones</th><th>Total folios</th><th>Vigentes</th>
+                <th>Borradores</th><th>Anulados</th><th>Meta comparable</th><th>Digitación</th></tr></thead>
               <tbody>
                 @for (m of cuadro(); track m.mes) {
                   <tr>
                     <th scope="row"><button type="button" class="enlace" (click)="mes.set(mes() === m.mes ? null : m.mes)">
                       {{ nombreMes(m.mes) }}</button></th>
-                    <td>{{ m.digitados }}</td><td>{{ m.esperado ?? 'No determinado' }}</td><td>{{ m.pendientes }}</td>
+                    <td>{{ m.folios_individuales }}</td><td>{{ m.folios_regularizacion }}</td><td>{{ m.total_folios }}</td>
+                    <td>{{ m.vigentes }}</td><td>{{ m.borradores }}</td><td>{{ m.anulados }}</td>
+                    <td>
+                      @if (m.meta_ambito) {
+                        {{ m.folios_comparados }} de {{ m.esperado }}<br><small>{{ etiqueta(m.meta_ambito) }}{{ m.talonarios_meta ? ' (' + m.talonarios_meta + ')' : '' }}</small>
+                      } @else { No determinada }
+                    </td>
                     <td>{{ m.avance_digitacion === null ? 'No determinado' : (m.avance_digitacion | number:'1.0-1') + ' %' }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        </article>
+        <article class="tarjeta">
+          <h2>Revisión mensual y pagos RIB</h2>
+          <p>El avance de revisión usa los folios vigentes. Los conteos RIB corresponden a pagos con código RIB.</p>
+          <div class="tabla"><table>
+            <thead><tr><th>Mes</th><th>Revisados<br>vigentes</th><th>Revisiones<br>desactualizadas</th>
+              <th>Pendientes</th><th>Revisión</th><th>RIB<br>vigentes</th><th>RIB<br>anulados</th>
+              <th>Coincidencias<br>vigentes</th><th>Diferencias<br>y pendientes</th></tr></thead>
+            <tbody>
+              @for (m of cuadro(); track m.mes) {
+                  <tr><th scope="row">{{ nombreMes(m.mes) }}</th>
+                    <td>{{ m.revisados_vigentes }}</td><td>{{ m.revisiones_desactualizadas }}</td><td>{{ m.pendientes }}</td>
                     <td>{{ m.avance_revision === null ? 'No determinado' : (m.avance_revision | number:'1.0-1') + ' %' }}</td>
                     <td>{{ m.ribVigentes }}</td><td>{{ m.ribAnulados }}</td><td>{{ m.contrastados }}</td><td>{{ m.observados }}</td>
                   </tr>
@@ -133,10 +155,10 @@
     @case ('diferencias') {
       <article class="tarjeta">
         <h2>Diferencias en cierres físicos</h2>
-        <p>La diferencia de importe es cierre original menos importe documental vigente, en PEN.</p>
+        <p>La diferencia usa un informe completo en PEN con alcance confirmado de recibos individuales vigentes.</p>
         <div class="tabla">
           <table>
-            <thead><tr><th>Mes</th><th>Importe original PEN</th><th>Diferencia PEN</th><th>Documentos por completar</th></tr></thead>
+            <thead><tr><th>Mes</th><th>Importe comparable PEN</th><th>Diferencia PEN</th><th>Folios por completar en ámbito de la meta</th></tr></thead>
             <tbody>
               @for (m of cuadro(); track m.mes) {
                 <tr><th scope="row">{{ nombreMes(m.mes) }}</th>
@@ -153,13 +175,14 @@
           <h2>Documentos por revisar</h2>
           <div class="tabla">
             <table>
-              <thead><tr><th>Fuente</th><th>Referencia</th><th>Fecha efectiva</th><th>Digitación</th><th>Período</th><th>Importe</th><th>Motivo</th></tr></thead>
+              <thead><tr><th>Fuente</th><th>Referencia</th><th>Fecha efectiva</th><th>Digitación</th><th>Período</th><th>Importe</th><th>Estado original</th><th>Motivo</th></tr></thead>
               <tbody>
                 @for (d of diferencias(); track d.origen + d.id) {
                   <tr><td>{{ etiqueta(d.fuente) }}</td><td>{{ d.referencia ?? ('Documento ' + d.id) }}</td>
                     <td>{{ d.fecha }}</td><td>{{ d.digitacion ?? 'No determinada' }}</td><td>{{ d.periodo ?? 'No determinado' }}</td>
-                    <td>{{ d.moneda }} {{ d.importe | number:'1.2-2' }}</td><td>{{ etiqueta(d.diferencia) }}</td></tr>
-                } @empty { <tr><td colspan="7">No hay diferencias documentales que coincidan con los filtros.</td></tr> }
+                    <td>{{ d.moneda }} {{ d.importe | number:'1.2-2' }}</td><td>{{ etiqueta(d.estado) }}</td>
+                    <td>{{ etiqueta(d.diferencia) }}</td></tr>
+                } @empty { <tr><td colspan="8">No hay diferencias documentales que coincidan con los filtros.</td></tr> }
               </tbody>
             </table>
           </div>
@@ -172,28 +195,29 @@
         <div class="seccion"><h2>Referencias mensuales</h2>
           <button type="button" class="principal" (click)="nuevaReferencia()" [disabled]="trabajando()">Nueva referencia</button>
         </div>
-        <p>Para recibos físicos en PEN, se prioriza la meta mensual global vigente de Recibos Históricos cuando contiene el dato.</p>
+        <p>Para contar folios, se prioriza la meta mensual global de Recibos Históricos. Los importes heredados con alcance sin confirmar se muestran como referencia.</p>
         @if (consultado()) {
           <div class="tabla">
             <table>
-              <thead><tr><th>Mes</th><th>Tipo</th><th>Informe</th><th>Alcance</th><th>Importe original</th><th>Esperados</th><th>Versión</th></tr></thead>
+              <thead><tr><th>Mes</th><th>Tipo</th><th>Informe</th><th>Alcance</th><th>Base de folios</th><th>Importe original</th><th>Esperados</th><th>Versión</th></tr></thead>
               <tbody>
                 @for (r of referencias(); track r.clave) {
                   <tr><td>{{ nombreMes(r.mes) }}</td><td>{{ etiqueta(r.fuente) }}</td>
                     <th scope="row"><button type="button" class="enlace" [disabled]="trabajando()" (click)="abrirReferencia(r)">{{ r.documento }}</button></th>
-                    <td>{{ r.alcance }}</td><td>{{ r.importe === null ? 'No determinado' : r.moneda + ' ' + (r.importe | number:'1.2-2') }}</td>
+                    <td>{{ r.alcance }}</td><td>{{ r.base_folios ? etiqueta(r.base_folios) : 'Sin base confirmada' }}</td>
+                    <td>{{ r.importe === null ? 'No determinado' : r.moneda + ' ' + (r.importe | number:'1.2-2') }}</td>
                     <td>{{ r.esperado ?? 'No determinado' }}</td><td>{{ r.version }}</td></tr>
-                } @empty { <tr><td colspan="7">No hay referencias cargadas para estos filtros.</td></tr> }
+                } @empty { <tr><td colspan="8">No hay referencias cargadas para estos filtros.</td></tr> }
               </tbody>
             </table>
           </div>
         }
         @if (panel()?.metas?.length) {
           <details>
-            <summary>Metas globales reutilizadas de Recibos Históricos</summary>
-            @for (m of panel()!.metas; track m.mes) {
+            <summary>Metas globales y por talonario de Recibos Históricos</summary>
+            @for (m of panel()!.metas; track m.mes + ':' + m.talonario_id) {
               @if (!mes() || mes() === m.mes) {
-                <p>{{ nombreMes(m.mes) }} · {{ m.fuente_confirmacion }} · {{ m.cantidad_esperada }} documentos ·
+                <p>{{ nombreMes(m.mes) }} · {{ m.codigo_talonario ?? 'Meta global' }} · {{ m.fuente_confirmacion }} · {{ m.cantidad_esperada }} documentos ·
                   {{ m.monto_cierre_referencia === null ? 'Importe no determinado' : 'PEN ' + (m.monto_cierre_referencia | number:'1.2-2') }}
                   · {{ m.fecha_confirmacion }}</p>
               }
@@ -223,6 +247,15 @@
                 <option [ngValue]="false">Alcance parcial</option><option [ngValue]="true">Todo el mes y tipo de fuente</option>
               </select>
             </label>
+            @if (r.fuente === 'FISICOS' && r.completo) {
+              <label>Base de folios del informe
+                <select name="baseFolios" [(ngModel)]="r.base_folios" [disabled]="r.version > 0">
+                  <option [ngValue]="null">Sin base confirmada</option>
+                  <option value="TODOS_LOS_FOLIOS">Todos los folios</option>
+                  <option value="SOLO_INDIVIDUALES">Solo individuales · importe de vigentes</option>
+                </select>
+              </label>
+            }
             <label>Alcance del informe
               <input name="alcance" [(ngModel)]="r.alcance" [readonly]="r.version > 0 && !r.completo" required minlength="3" maxlength="160">
             </label>
@@ -263,7 +296,11 @@
                 @for (g of grupos(); track g.grupo) {
                   <tr><th scope="row"><button class="enlace" type="button" (click)="abrirExpediente(g.grupo)" [disabled]="trabajando()">{{ g.grupo }}</button></th>
                     <td>{{ g.cantidad }}</td><td>{{ etiqueta(g.confianza) }}</td><td>{{ etiqueta(g.estado) }}</td>
-                    <td>{{ g.desactualizado ? 'Requiere nueva revisión' : (g.version ? 'Versión ' + g.version : 'Sin revisión') }}</td></tr>
+                    <td>
+                      @if (!g.agrupacion_vigente) { <div>Agrupación anterior</div> }
+                      {{ g.desactualizado ? 'Requiere nueva revisión' : (g.version ? 'Versión ' + g.version : 'Sin revisión propia') }}
+                      @if (g.relacionados.length) { <div>Comparte pagos con {{ g.relacionados.length }} expedientes</div> }
+                    </td></tr>
                 } @empty { <tr><td colspan="5">No se encontraron grupos para estos filtros.</td></tr> }
               </tbody>
             </table>
@@ -274,6 +311,20 @@
         <article class="tarjeta" id="expediente">
           <h2>Expediente {{ exp.grupo }}</h2>
           <p>{{ etiqueta(exp.confianza) }} · {{ etiqueta(exp.estado) }}</p>
+          @if (!exp.agrupacion_vigente) { <p>La agrupación anterior ya no está vigente.</p> }
+          @if (exp.relacionados.length) {
+            <div class="mensaje advertencia">
+              <strong>Grupos que comparten pagos</strong>
+              <p>Consulte las revisiones previas antes de emitir un resultado para la agrupación actual.</p>
+              <ul>
+                @for (r of exp.relacionados; track r.grupo) {
+                  <li><button type="button" class="enlace" [disabled]="trabajando()" (click)="abrirExpediente(r.grupo)">{{ r.grupo }}</button>
+                    · {{ r.vigente ? 'Agrupación actual' : 'Agrupación anterior' }} · Pagos {{ r.pagos_compartidos.join(', ') }}
+                    · {{ r.version ? 'Versión ' + r.version : 'Sin revisión propia' }}</li>
+                }
+              </ul>
+            </div>
+          }
           @if (exp.motivo) { <p>{{ exp.motivo }}</p> }
           @if (exp.desactualizado) { <p class="mensaje advertencia" role="alert">La evidencia operativa cambió después de la revisión. Examine los pagos actuales antes de registrar otra versión.</p> }
           @for (p of exp.pagos; track p.id; let i = $index) {
@@ -329,6 +380,22 @@
               <details class="registro">
                 <summary>Versión {{ h.version }} · {{ etiqueta(h.estado) }} · {{ h.registrado_at | date:'dd/MM/yyyy HH:mm':horaLima }}</summary>
                 <p>{{ h.observacion }} · {{ h.evidencia ?? 'Sin evidencia registrada' }}</p><p>Responsable {{ h.actor }}</p>
+                <h4>Pagos observados en esta versión</h4>
+                <p>Miembros de la agrupación al revisar: {{ h.ids_activos.join(', ') || 'Agrupación anterior sin miembros activos' }}</p>
+                <ul>
+                  @for (p of h.pagos_observados; track p.id) {
+                    <li>{{ p.codigo ?? ('Pago ' + p.id) }} · {{ p.pagador ?? 'Pagador no disponible' }}
+                      @if (!p.ausente) {
+                        · {{ fechaLima(p.fecha_efectiva) }} · {{ p.moneda }} {{ p.importe | number:'1.2-2' }}
+                        · Saldo aplicado {{ p.saldo_aplicado ?? 'No determinado' }}
+                        · {{ p.referencia ?? 'Sin referencia' }} · {{ p.anulado ? 'Anulado' : 'Vigente al revisar' }}
+                        @for (l of p.lineas ?? []; track l.id) {
+                          <div>{{ l.concepto ?? 'Concepto no disponible' }} · {{ l.anio ?? 'Año no indicado' }}/{{ l.mes ?? 'Mes no indicado' }} · {{ l.importe_aplicado | number:'1.2-2' }}</div>
+                        }
+                      }
+                    </li>
+                  }
+                </ul>
               </details>
             }
             <div class="paginacion">

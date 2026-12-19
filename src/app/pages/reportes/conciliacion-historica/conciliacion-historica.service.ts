@@ -15,11 +15,22 @@ export interface Fuente {
 
 export interface Avance {
   mes: number;
-  digitados: number;
-  revisados: number;
+  total_folios: number;
+  folios_individuales: number;
+  folios_regularizacion: number;
+  borradores: number;
+  anulados: number;
+  vigentes: number;
+  conciliados_vigentes: number;
+  revisados_vigentes: number;
+  revisiones_desactualizadas: number;
   pendientes: number;
   esperado: number | null;
+  folios_comparados: number | null;
+  meta_ambito: string | null;
+  talonarios_meta: number | null;
   importe_cierre: number | null;
+  importe_legado_alcance_desconocido: number | null;
   diferencia_importe: number | null;
   diferencia_cantidad: number | null;
   avance_digitacion: number | null;
@@ -31,9 +42,11 @@ export interface Panel {
   fuentes: Fuente[];
   fechas: Array<{ fuente: string; origen: string; estado: string; mes_efectivo: string; mes_digitacion: string | null;
     periodo: string | null; cantidad: number }>;
-  metas: Array<{ mes: number; cantidad_esperada: number; monto_cierre_referencia: number | null;
+  metas: Array<{ mes: number; talonario_id: number | null; codigo_talonario: string | null;
+    cantidad_esperada: number; monto_cierre_referencia: number | null;
     fuente_confirmacion: string; confirmado_por: string; fecha_confirmacion: string; observacion: string | null }>;
-  referencias: Array<Pick<Referencia, 'mes' | 'fuente' | 'moneda' | 'alcance' | 'documento' | 'importe' | 'esperado' | 'version'>>;
+  referencias: Array<Pick<Referencia, 'mes' | 'fuente' | 'moneda' | 'alcance' | 'documento' | 'importe' |
+    'esperado' | 'version' | 'base_folios'>>;
 }
 
 export interface Diferencia extends Omit<Fuente, 'mes' | 'cantidad' | 'diferencias'> {
@@ -53,6 +66,7 @@ export interface Referencia {
   moneda: string;
   alcance: string;
   completo: boolean;
+  base_folios: 'TODOS_LOS_FOLIOS' | 'SOLO_INDIVIDUALES' | null;
   documento: string;
   importe: number | null;
   esperado: number | null;
@@ -70,6 +84,15 @@ export interface Grupo {
   desactualizado: boolean;
   cantidad: number;
   motivo: string;
+  agrupacion_vigente: boolean;
+  relacionados: GrupoRelacionado[];
+}
+
+export interface GrupoRelacionado {
+  grupo: string;
+  vigente: boolean;
+  version: number;
+  pagos_compartidos: number[];
 }
 
 export interface Pago {
@@ -105,10 +128,13 @@ export interface Revision {
   evidencia: string | null;
   actor: string;
   registrado_at: string;
+  ids_activos: number[];
+  pagos_observados: Pago[];
 }
 
 export interface Expediente extends Omit<Grupo, 'cantidad'> {
   huella: string;
+  ids_activos: number[];
   pagos: Pago[];
   historial: Revision[];
 }
@@ -129,7 +155,9 @@ export class ConciliacionHistoricaService {
         throw new Error(error.message);
       }
       if (error.code === 'PGRST202') throw new Error('El módulo no está disponible en este servidor.');
-      throw new Error('No se pudo completar la consulta. Compruebe la conexión e inténtelo de nuevo.');
+      if (error.code === '57014') throw new Error('El servidor alcanzó su límite de consulta. Pruebe con un solo mes.');
+      if (/fetch|network/i.test(error.message)) throw new Error('Compruebe la conexión e inténtelo de nuevo.');
+      throw new Error('El servidor no pudo completar la consulta. Inténtelo de nuevo.');
     }
     return data as T;
   }

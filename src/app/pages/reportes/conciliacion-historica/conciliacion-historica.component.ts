@@ -33,6 +33,12 @@ const ETIQUETAS: Record<string, string> = {
   INSUFICIENTE: 'Información insuficiente', ALTA_PRIORIDAD_DOCUMENTAL: 'Alta prioridad documental',
   MEDIA: 'Media', BAJA: 'Baja', INDETERMINADA: 'Indeterminada', OTRO: 'Otro',
   MIGRACION_O_SALDO_INICIAL: 'Indicio de migración o saldo inicial',
+  META_GLOBAL_TODOS: 'Meta global · todos los folios',
+  REFERENCIA_TODOS: 'Referencia mensual · todos los folios',
+  REFERENCIA_INDIVIDUALES: 'Referencia mensual · solo individuales',
+  TALONARIOS_CON_META: 'Solo talonarios con meta',
+  TODOS_LOS_FOLIOS: 'Todos los folios del mes',
+  SOLO_INDIVIDUALES: 'Solo recibos individuales vigentes (importe)',
 };
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
   'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
@@ -116,7 +122,7 @@ export class ConciliacionHistoricaComponent implements OnInit {
         ...m,
         ribVigentes: contar(f => f.fuente === 'RIB' && f.estado === 'VIGENTE'),
         ribAnulados: contar(f => f.fuente === 'RIB' && f.estado === 'ANULADO'),
-        contrastados: contar(f => f.estado === 'CONCILIADO_EXISTENTE' || f.estado === 'CONTRASTE_VIGENTE'),
+        contrastados: m.conciliados_vigentes + contar(f => f.estado === 'CONTRASTE_VIGENTE'),
         observados: filas.reduce((total, f) => total + f.diferencias, 0),
       };
     });
@@ -173,7 +179,8 @@ export class ConciliacionHistoricaComponent implements OnInit {
   nuevaReferencia(): void {
     this.referencia.set({
       clave: null, version: 0, mes: this.mes() ?? 1, fuente: this.fuente() || 'FISICOS', moneda: 'PEN',
-      completo: false, alcance: '', documento: '', importe: null, esperado: null, observacion: null, evidencia: '',
+      completo: false, base_folios: null, alcance: '', documento: '', importe: null, esperado: null,
+      observacion: null, evidencia: '',
     });
     this.historialCierre.set([]);
     this.paginaHistorial.set(0);
@@ -195,7 +202,9 @@ export class ConciliacionHistoricaComponent implements OnInit {
   async guardarReferencia(referencia: Referencia): Promise<void> {
     let guardado: Referencia | undefined;
     await this.ejecutar(async () => {
-      guardado = await this.servicio.consultar<Referencia>('guardar_cierre', referencia);
+      guardado = await this.servicio.consultar<Referencia>('guardar_cierre', {
+        ...referencia, base_folios: referencia.completo && referencia.fuente === 'FISICOS' ? referencia.base_folios : null,
+      });
       this.panel.set(null);
     });
     if (guardado) {
@@ -225,6 +234,7 @@ export class ConciliacionHistoricaComponent implements OnInit {
       this.mostrarExpediente(guardado, 0);
       this.grupos.update(grupos => grupos.map(g => g.grupo === guardado.grupo ? {
         ...g, estado: guardado.estado, version: guardado.version, desactualizado: guardado.desactualizado,
+        relacionados: guardado.relacionados,
       } : g));
       this.aviso.set('Revisión documental guardada.');
     });
@@ -244,10 +254,17 @@ export class ConciliacionHistoricaComponent implements OnInit {
     const hoja = (nombre: string, filas: Array<Record<string, string | number | null>>) =>
       xlsx.utils.book_append_sheet(libro, xlsx.utils.json_to_sheet(filas), nombre.substring(0, 28), true);
     hoja('Avance físico mensual', this.cuadro().map(m => ({
-      Mes: this.nombreMes(m.mes), Digitados: m.digitados, Revisados: m.revisados, Pendientes: m.pendientes,
+      Mes: this.nombreMes(m.mes), 'Folios individuales': m.folios_individuales, 'Folios regularización': m.folios_regularizacion,
+      'Total folios': m.total_folios, Vigentes: m.vigentes, Borradores: m.borradores, Anulados: m.anulados,
+      'Revisados vigentes': m.revisados_vigentes, 'Revisiones desactualizadas': m.revisiones_desactualizadas,
+      'Conciliados vigentes': m.conciliados_vigentes, Pendientes: m.pendientes,
+      'Ámbito de meta': m.meta_ambito ? this.etiqueta(m.meta_ambito) : 'No determinado',
+      'Folios comparados': m.folios_comparados ?? 'No determinado',
+      'Talonarios con meta': m.talonarios_meta,
       Esperados: m.esperado ?? 'No determinado', 'Avance digitación (%)': m.avance_digitacion ?? 'No determinado',
       'Avance revisión (%)': m.avance_revision ?? 'No determinado',
-      'Cierre PEN': m.importe_cierre ?? 'No determinado', 'Diferencia PEN': m.diferencia_importe ?? 'No determinada',
+      'Cierre comparable PEN': m.importe_cierre ?? 'No determinado', 'Diferencia PEN': m.diferencia_importe ?? 'No determinada',
+      'Importe legado sin alcance confirmado': m.importe_legado_alcance_desconocido,
     })));
     const porNaturaleza = new Map<string, Fuente[]>();
     for (const f of this.fuentesFiltradas()) {
@@ -268,12 +285,15 @@ export class ConciliacionHistoricaComponent implements OnInit {
     })));
     hoja('Referencias mensuales', [
       ...panel.metas.filter(m => (!this.mes() || m.mes === this.mes()) && (!this.fuente() || this.fuente() === 'FISICOS'))
-        .map(m => ({ Mes: this.nombreMes(m.mes), Fuente: 'Recibos físicos', Alcance: 'Meta global reutilizada',
+        .map(m => ({ Mes: this.nombreMes(m.mes), Fuente: 'Recibos físicos',
+          Alcance: m.codigo_talonario ? 'Talonario ' + m.codigo_talonario : 'Meta global',
           Documento: m.fuente_confirmacion, Moneda: 'PEN', Importe: m.monto_cierre_referencia ?? 'No determinado',
+          'Base confirmada para importe': 'No determinada',
           Esperados: m.cantidad_esperada })),
       ...panel.referencias.filter(r => (!this.mes() || r.mes === this.mes()) && (!this.fuente() || this.fuente() === r.fuente))
         .map(r => ({ Mes: this.nombreMes(r.mes), Fuente: this.etiqueta(r.fuente), Alcance: r.alcance,
           Documento: r.documento, Moneda: r.moneda, Importe: r.importe ?? 'No determinado',
+          'Base confirmada para importe': r.base_folios === 'SOLO_INDIVIDUALES' ? 'Recibos individuales vigentes' : 'No comparable',
           Esperados: r.esperado ?? 'No determinado' })),
     ]);
     return libro;
