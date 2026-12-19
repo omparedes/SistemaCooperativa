@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter } from '@angular/router';
 import { PagosService } from '../../core/services/pagos.service';
 import { PdfGeneratorService } from '../../core/services/pdf-generator.service';
+import { CapacidadesSistemaService } from '../../core/services/capacidades-sistema.service';
 import { PagoWizardComponent } from './pago-wizard.component';
 import { BusquedaResultado, DeudaItem } from './pago.model';
 
@@ -58,6 +59,7 @@ describe('PagoWizardComponent — Prevención saldo negativo y cobro exacto cont
         provideRouter([]),
         { provide: PagosService, useValue: mockPagosService },
         { provide: PdfGeneratorService, useValue: mockPdfService },
+        { provide: CapacidadesSistemaService, useValue: { cargar: async () => ({}), ajustesSaldoHabilitado: () => false } },
         {
           provide: ActivatedRoute,
           useValue: { snapshot: { queryParamMap: convertToParamMap({}) } },

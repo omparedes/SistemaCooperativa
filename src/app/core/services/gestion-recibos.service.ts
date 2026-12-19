@@ -1,3 +1,4 @@
+import { errorEscrituraCaja } from '../../shared/utils/errores';
 import { inject, Injectable } from '@angular/core';
 import { SUPABASE_CLIENT } from './supabase.client';
 import { construirFechaPagoLimaISO } from '../../shared/utils/fecha-lima.util';
@@ -223,7 +224,7 @@ export class GestionRecibosService {
     updated_at?: string;
   }> {
     const fechaPagoIso = construirFechaPagoLimaISO(payload.fecha_pago_ymd);
-    const { data, error } = await this.db.rpc('rpc_corregir_recibo_emitido', {
+    const { data, error, status } = await this.db.rpc('rpc_corregir_recibo_emitido', {
       p_pago_id:               payload.pago_id,
       p_fecha_pago:            fechaPagoIso,
       p_metodo_pago:           payload.metodo_pago,
@@ -235,7 +236,7 @@ export class GestionRecibosService {
       p_idempotency_key:       payload.idempotency_key,
       p_periodo_cerrado_hasta: payload.periodo_cerrado_hasta ?? null,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
     return data as unknown as {
       ok: boolean;
       idempotente: boolean;
@@ -323,7 +324,7 @@ export class GestionRecibosService {
     updated_at?: string;
     total_aplicado?: number;
   }> {
-    const { data, error } = await this.db.rpc('rpc_redistribuir_pago_conceptos', {
+    const { data, error, status } = await this.db.rpc('rpc_redistribuir_pago_conceptos', {
       p_pago_id:               payload.pago_id,
       p_nueva_distribucion:    payload.nueva_distribucion,
       p_motivo:                payload.motivo.trim(),
@@ -331,7 +332,7 @@ export class GestionRecibosService {
       p_idempotency_key:       payload.idempotency_key,
       p_periodo_cerrado_hasta: payload.periodo_cerrado_hasta ?? null,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
     return data as unknown as {
       ok: boolean;
       idempotente: boolean;

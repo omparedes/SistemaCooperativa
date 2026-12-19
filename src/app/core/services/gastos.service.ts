@@ -1,3 +1,4 @@
+import { errorEscrituraCaja } from '../../shared/utils/errores';
 import { inject, Injectable, signal } from '@angular/core';
 import { RealtimeChannel } from '@supabase/supabase-js';
 import { SUPABASE_CLIENT } from './supabase.client';
@@ -64,11 +65,11 @@ export class GastosService {
     try {
       const { data: { user } } = await this.db.auth.getUser();
       const userId = user?.id ?? null;
-      const { error } = await this.db.from('gastos').insert({
+      const { error, status } = await this.db.from('gastos').insert({
         ...input,
         created_by: userId,
       });
-      if (error) throw new Error(error.message);
+      if (error) throw errorEscrituraCaja(error, status);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Error al crear el gasto';
       this._error.set(msg);
@@ -79,11 +80,11 @@ export class GastosService {
   async actualizar(id: number, input: GastoInput): Promise<void> {
     this._error.set(null);
     try {
-      const { error } = await this.db.from('gastos')
+      const { error, status } = await this.db.from('gastos')
         .update(input)
         .eq('id', id)
         .is('deleted_at', null);
-      if (error) throw new Error(error.message);
+      if (error) throw errorEscrituraCaja(error, status);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Error al actualizar el gasto';
       this._error.set(msg);
@@ -96,7 +97,7 @@ export class GastosService {
     try {
       const { data: { user } } = await this.db.auth.getUser();
       const userId = user?.id ?? null;
-      const { error } = await this.db.from('gastos')
+      const { error, status } = await this.db.from('gastos')
         .update({
           deleted_at: new Date().toISOString(),
           anulado_por: userId,
@@ -104,7 +105,7 @@ export class GastosService {
         })
         .eq('id', id)
         .is('deleted_at', null);
-      if (error) throw new Error(error.message);
+      if (error) throw errorEscrituraCaja(error, status);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Error al anular el gasto';
       this._error.set(msg);

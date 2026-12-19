@@ -1,3 +1,4 @@
+import { errorEscrituraCaja } from '../../shared/utils/errores';
 import { inject, Injectable } from '@angular/core';
 import { AuthService } from './auth.service';
 import { SUPABASE_CLIENT } from './supabase.client';
@@ -907,13 +908,13 @@ export class ReportesService {
   async upsertApertura(fecha: string, monto: number): Promise<void> {
     const { data: authData } = await this.db.auth.getUser();
     const userId = authData.user?.id ?? null;
-    const { error } = await this.db
+    const { error, status } = await this.db
       .from('caja_aperturas')
       .upsert(
         { fecha, monto_inicial: monto, user_id: userId },
         { onConflict: 'fecha' },
       );
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
   }
 
   /** Registra un ajuste de faltante o sobrante para la fecha indicada. */
@@ -925,10 +926,10 @@ export class ReportesService {
   ): Promise<void> {
     const { data: authData } = await this.db.auth.getUser();
     const userId = authData.user?.id ?? null;
-    const { error } = await this.db
+    const { error, status } = await this.db
       .from('caja_ajustes')
       .insert({ fecha, tipo, monto, descripcion: descripcion.trim() || null, user_id: userId });
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
   }
 
   // ── Reporte Consolidado v2 (RPCs 00085, agregación server-side) ──────────

@@ -1,3 +1,4 @@
+import { errorEscrituraCaja } from '../../shared/utils/errores';
 import { inject, Injectable } from '@angular/core';
 import { SUPABASE_CLIENT } from './supabase.client';
 
@@ -242,7 +243,7 @@ export class GestionIngresosService {
    * Ejecuta la edición segura mediante la RPC dedicada con OCC.
    */
   async editarIngreso(params: EditarIngresoParams): Promise<void> {
-    const { error } = await this.db.rpc('rpc_editar_ingreso_interno', {
+    const { error, status } = await this.db.rpc('rpc_editar_ingreso_interno', {
       p_id:            params.id,
       p_fecha_ingreso: params.fecha_ingreso,
       p_monto:         params.monto,
@@ -254,7 +255,7 @@ export class GestionIngresosService {
     });
 
     if (error) {
-      throw new Error(error.message);
+      throw errorEscrituraCaja(error, status);
     }
   }
 
@@ -262,14 +263,14 @@ export class GestionIngresosService {
    * Ejecuta la anulación lógica segura mediante la RPC dedicada con OCC.
    */
   async anularIngreso(id: number, motivo: string, updated_at: string): Promise<void> {
-    const { error } = await this.db.rpc('rpc_anular_ingreso_interno', {
+    const { error, status } = await this.db.rpc('rpc_anular_ingreso_interno', {
       p_id:         id,
       p_motivo:     motivo,
       p_updated_at: updated_at,
     });
 
     if (error) {
-      throw new Error(error.message);
+      throw errorEscrituraCaja(error, status);
     }
   }
 }

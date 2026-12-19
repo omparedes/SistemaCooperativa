@@ -16,9 +16,11 @@ BEGIN
       RAISE EXCEPTION 'Falta el control transaccional para %.',t;
     END IF;
   END LOOP;
-  PERFORM fin0041_privado.bloquear();
-  UPDATE fin0041_privado.control SET escrituras_habilitadas=true,traslados_autorizados=false WHERE singleton;
-  IF NOT FOUND THEN RAISE EXCEPTION 'Falta la compuerta de Caja.'; END IF;
+  IF fin0041_privado.fase()='SUSPENDIDO' THEN
+    PERFORM fin0041_privado.transicionar('PROTECCION','Recuperación técnica mediante procedimiento 00111');
+  ELSIF fin0041_privado.fase()<>'PROTECCION' THEN
+    RAISE EXCEPTION 'La recuperación requiere una custodia suspendida.';
+  END IF;
 END
 $$;
 NOTIFY pgrst,'reload schema';

@@ -1,8 +1,9 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Arqueo, BovedaService, Escritura, EstadoCaja, Evento, indicadoresCaja, MedioMaterial, Moneda,
-  Movimiento, MovimientoBanco, Panel, SolicitudIncierta, Ubicacion } from './boveda.service';
+import { Arqueo, BovedaService, Contingencia, Escritura, EstadoCaja, Evento, indicadoresCaja, MedioMaterial, Moneda,
+  Movimiento, MovimientoBanco, Panel, SolicitudIncierta, TipoContingencia, Ubicacion } from './boveda.service';
+import { ErrorEscrituraCaja } from '../../../shared/utils/errores';
 
 const fechaLima = (dias = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima',
   year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now() + dias * 86400000);
@@ -33,6 +34,8 @@ export class BovedaComponent implements OnInit {
   readonly movimientos = signal<Movimiento[]>([]);
   readonly diferencias = signal<Arqueo[]>([]);
   readonly historial = signal<Evento[]>([]);
+  readonly contingencias = signal<Contingencia[]>([]);
+  readonly contingenciaPendiente = computed(() => this.contingencias().some(c => !c.confirmada_at && !c.rechazada_at));
   readonly consultado = signal(false);
   readonly siguiente = signal(false);
   readonly diferenciaSiguiente = signal(false);
@@ -113,9 +116,13 @@ export class BovedaComponent implements OnInit {
   async abrirMovimiento(mov: Movimiento): Promise<void> {
     this.seleccionado.set(mov);
     this.historial.set([]);
+    this.contingencias.set([]);
     this.formulario.set(null);
     await this.ejecutar(async () => {
       this.historial.set(await this.servicio.consultar<Evento[]>('historial', { id: mov.id }));
+      if (this.panel()?.caja_fase) {
+        this.contingencias.set(await this.servicio.consultar<Contingencia[]>('contingencias', { id: mov.id }));
+      }
     });
   }
 
@@ -142,8 +149,25 @@ export class BovedaComponent implements OnInit {
   }
 
   permiteRecibir(movimiento: Movimiento): boolean {
-    if (movimiento.destino === 'CAJA') return this.permiteTrasladoCaja(movimiento.moneda);
-    return movimiento.origen !== 'CAJA' || this.panel()?.caja_habilitada === true;
+    if (this.contingenciaPendiente()) return false;
+    if (movimiento.origen !== 'CAJA' && movimiento.destino !== 'CAJA') return true;
+    const recepcion = this.panel()?.caja_recepcion_habilitada ?? this.panel()?.caja_habilitada;
+    if (!recepcion) return false;
+    return movimiento.destino !== 'CAJA' || this.caja().some(c => c.moneda === movimiento.moneda &&
+      c.apertura_confirmada && c.disponible !== null);
+  }
+
+  prepararContingencia(contingencia?: Contingencia, rechazar = false): void {
+    const accion = !contingencia ? 'solicitar_contingencia'
+      : rechazar ? 'rechazar_contingencia' : 'confirmar_contingencia';
+    this.nuevo(accion, this.seleccionado()?.moneda);
+    this.entrada.idRegistro = contingencia?.id ?? null;
+    if (!contingencia && this.receptoresContingencia().length === 0) this.entrada.tipoContingencia = 'DEVOLVER_ORIGEN';
+  }
+
+  receptoresContingencia(): Panel['custodios'] {
+    const movimiento = this.seleccionado();
+    return this.panel()?.custodios.filter(c => c.id !== movimiento?.receptor && c.id !== movimiento?.responsable) ?? [];
   }
 
   cambiarTrayecto(trayecto: string): void {
@@ -197,6 +221,12 @@ export class BovedaComponent implements OnInit {
     }
     if (accion === 'recibir' || accion === 'reversar') datos['id'] = this.seleccionado()?.id;
     if (accion === 'justificar') datos['id'] = this.arqueoSeleccionado()?.id;
+    if (accion === 'solicitar_contingencia') {
+      datos['id'] = movimiento?.id;
+      datos['tipo'] = e.tipoContingencia;
+      datos['receptor'] = e.tipoContingencia === 'REASIGNAR' ? e.receptor : null;
+    }
+    if (accion === 'confirmar_contingencia' || accion === 'rechazar_contingencia') datos['id'] = e.idRegistro;
     if (accion === 'arqueo' && e.denominaciones.trim()) {
       try {
         const mapa: Record<string, number> = {};
@@ -256,7 +286,9 @@ export class BovedaComponent implements OnInit {
   ubicacion(valor: Ubicacion): string {
     return { BOVEDA: 'Bóveda', BANCO: 'Banco', CAJA: 'Caja' }[valor];
   }
-  etiquetaEstado(valor: Movimiento['estado']): string { return valor === 'RECIBIDO' ? 'Recibido' : 'En tránsito'; }
+  etiquetaEstado(valor: Movimiento['estado']): string {
+    return { RECIBIDO: 'Recibido', EN_TRANSITO: 'En tránsito', DEVUELTO: 'Devuelto' }[valor];
+  }
 
   private enLima(fecha: string): string {
     return new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', dateStyle: 'short', timeStyle: 'short' })
@@ -266,6 +298,8 @@ export class BovedaComponent implements OnInit {
   private async enviar(orden: Orden): Promise<void> {
     if (this.ocupado()) return;
     let guardado = false;
+    const inciertaOriginal = this.incierta();
+    const movimiento = this.seleccionado();
     await this.ejecutar(async () => {
       try {
         await this.servicio.consultar(orden.accion, orden.datos, orden.clave);
@@ -274,13 +308,22 @@ export class BovedaComponent implements OnInit {
         this.formulario.set(null);
         this.entrada = this.nuevaEntrada();
       } catch (error) {
-        this.incierta.set(error instanceof SolicitudIncierta ? orden : null);
+        const mantener = error instanceof SolicitudIncierta ||
+          (inciertaOriginal && error instanceof ErrorEscrituraCaja &&
+            (error.tipo === 'concurrencia' || error.codigo === '57014'));
+        this.incierta.set(mantener ? orden : null);
         throw error;
       }
     });
     if (!guardado) return;
     await this.actualizar();
-    if (this.vista() === 'movimientos') await this.buscar();
+    if (this.vista() === 'movimientos') {
+      await this.buscar();
+      const actualizado = movimiento && this.movimientos().find(m => m.id === movimiento.id);
+      if (actualizado && ['solicitar_contingencia', 'confirmar_contingencia', 'rechazar_contingencia'].includes(orden.accion)) {
+        await this.abrirMovimiento(actualizado);
+      }
+    }
     if (this.vista() === 'diferencias') await this.buscarDiferencias();
     this.aviso.set('Operación registrada.');
   }
@@ -299,6 +342,7 @@ export class BovedaComponent implements OnInit {
       moneda: 'PEN' as Moneda, importe: null as number | null, trayecto: 'BOVEDA:BANCO',
       esperado_anterior: null as number | null, idRegistro: null as number | null, idBanco: null as number | null,
       medioMaterial: 'SIN_DETERMINAR' as MedioMaterial,
+      tipoContingencia: 'REASIGNAR' as TipoContingencia,
       cuenta_id: null as number | null, banco_movimiento_id: null as number | null, receptor: '',
       motivo: '', evidencia: '', observacion: '', denominaciones: '',
     };

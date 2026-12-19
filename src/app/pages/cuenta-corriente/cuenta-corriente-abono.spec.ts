@@ -102,7 +102,7 @@ describe('CuentaCorrienteDetailComponent — Reintentos e idempotencia de Nuevo 
     shouldFailNextRpc = true;
     await comp.guardarAbono();
 
-    expect(comp.errorModal()).toContain('Network timeout simulated');
+    expect(comp.errorModal()).toContain('No se confirmó la respuesta. Reintente la misma solicitud con su clave original');
     expect(comp.abonoIntentoIncierto()).toBeTrue();
     expect(comp.abonoIdempotencyKey()).toBe(keyInicial);
     expect(comp.abonoFechaPagoISO()).toBe('2026-12-18T13:40:59.000Z');

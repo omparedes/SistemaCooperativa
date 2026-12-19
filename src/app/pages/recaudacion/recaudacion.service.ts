@@ -1,3 +1,4 @@
+import { errorEscrituraCaja } from '../../shared/utils/errores';
 import { inject, Injectable } from '@angular/core';
 import { SUPABASE_CLIENT } from '../../core/services/supabase.client';
 import { AbonoLog, ResultadoRecaudacion, SocioTarjeta } from './recaudacion.model';
@@ -103,12 +104,12 @@ export class RecaudacionService {
     const userId = (await this.db.auth.getUser()).data.user?.id ?? null;
     const fechaIso = construirFechaPagoLimaISO(fecha);
 
-    const { data, error } = await this.db.rpc('rpc_recaudacion_masiva', {
+    const { data, error, status } = await this.db.rpc('rpc_recaudacion_masiva', {
       p_abonos:  abonos,
       p_fecha:   fechaIso,
       p_user_id: userId,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
     return data as unknown as ResultadoRecaudacion;
   }
 

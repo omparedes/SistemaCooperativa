@@ -1,3 +1,4 @@
+import { errorEscrituraCaja } from '../../shared/utils/errores';
 import { inject, Injectable } from '@angular/core';
 import { SUPABASE_CLIENT } from './supabase.client';
 
@@ -237,7 +238,7 @@ export class GestionTarjetaService {
    * Ejecuta la edición segura y atómica mediante la RPC dedicada con OCC.
    */
   async editarRecaudacion(params: EditarRecaudacionParams): Promise<void> {
-    const { error } = await this.db.rpc('rpc_editar_recaudacion_abono', {
+    const { error, status } = await this.db.rpc('rpc_editar_recaudacion_abono', {
       p_id:         params.id,
       p_fecha:      params.fecha,
       p_monto:      params.monto,
@@ -246,7 +247,7 @@ export class GestionTarjetaService {
     });
 
     if (error) {
-      throw new Error(error.message);
+      throw errorEscrituraCaja(error, status);
     }
   }
 
@@ -254,14 +255,14 @@ export class GestionTarjetaService {
    * Ejecuta la anulación lógica segura y atómica mediante la RPC dedicada con OCC.
    */
   async anularRecaudacion(id: number, motivo: string, updated_at: string): Promise<void> {
-    const { error } = await this.db.rpc('rpc_anular_recaudacion_abono', {
+    const { error, status } = await this.db.rpc('rpc_anular_recaudacion_abono', {
       p_id:         id,
       p_motivo:     motivo,
       p_updated_at: updated_at,
     });
 
     if (error) {
-      throw new Error(error.message);
+      throw errorEscrituraCaja(error, status);
     }
   }
 

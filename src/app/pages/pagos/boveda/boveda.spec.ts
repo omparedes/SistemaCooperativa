@@ -1,7 +1,8 @@
 import { TestBed } from '@angular/core/testing';
 import * as xlsx from 'xlsx';
 import { BovedaComponent } from './boveda.component';
-import { BovedaService, EstadoCaja, Movimiento, Panel, SolicitudIncierta } from './boveda.service';
+import { BovedaService, Contingencia, EstadoCaja, Movimiento, Panel, SolicitudIncierta } from './boveda.service';
+import { errorEscrituraCaja, esEscrituraIncierta } from '../../../shared/utils/errores';
 
 const base: Panel = {
   actor: 'administrador-prueba', habilitado: true, caja_habilitada: false,
@@ -52,6 +53,77 @@ function montar(consultar: jasmine.Spy, estadoCaja = jasmine.createSpy('estadoCa
 }
 
 describe('FIN-004 Bóveda', () => {
+  it('exige otra persona para confirmar la devolución física al origen', async () => {
+    const panel: Panel = { ...structuredClone(base), caja_fase: 'SUSPENDIDO', caja_recepcion_habilitada: true };
+    let movimiento: Movimiento = { ...traslado, origen: 'CAJA', destino: 'BOVEDA', cuenta: null, cuenta_id: null };
+    let contingencias: Contingencia[] = [];
+    const consultar = jasmine.createSpy('consultar').and.callFake(async (accion: string) => {
+      if (accion === 'panel') return panel;
+      if (accion === 'movimientos') return [movimiento];
+      if (accion === 'historial') return [];
+      if (accion === 'contingencias') return contingencias;
+      if (accion === 'solicitar_contingencia') {
+        contingencias = [{ id: 81, tipo: 'DEVOLVER_ORIGEN', motivo: 'Entrega no completada', evidencia: 'Acta sintética',
+          solicitante: panel.actor, solicitada_at: traslado.registrado_at, confirmante: null, confirmada_at: null,
+          evidencia_confirmacion: null }];
+        return contingencias[0];
+      }
+      movimiento = { ...movimiento, estado: 'DEVUELTO', devuelto_at: traslado.registrado_at };
+      contingencias = [{ ...contingencias[0], confirmante: panel.actor,
+        confirmada_at: traslado.registrado_at, evidencia_confirmacion: 'Recuento sintético de retorno' }];
+      return contingencias[0];
+    });
+    const { f, root, estado, boton, seleccionar, escribir } = montar(consultar);
+    await estado();
+    boton('Movimientos').click();
+    await estado();
+    boton('BV-000017').click();
+    await estado();
+    boton('Solicitar contingencia').click();
+    await estado();
+    seleccionar('tipoContingencia', 'Devolución física al origen');
+    escribir('motivo', 'Entrega no completada');
+    escribir('evidencia', 'Acta sintética');
+    await estado();
+    boton('Guardar registro').click();
+    await estado();
+    expect(consultar).toHaveBeenCalledWith('solicitar_contingencia', jasmine.objectContaining({
+      id: 17, tipo: 'DEVOLVER_ORIGEN', receptor: null,
+    }), jasmine.any(String));
+    expect(boton('Confirmar contingencia')).toBeUndefined();
+    panel.actor = traslado.receptor;
+    await f.componentInstance.abrirMovimiento(movimiento);
+    await estado();
+    expect(boton('Confirmar recepción').disabled).toBeTrue();
+    expect(boton('Rechazar contingencia')).toBeTruthy();
+    await foto('06_contingencia_pendiente');
+    boton('Confirmar contingencia').click();
+    await estado();
+    escribir('evidencia', 'Recuento sintético de retorno');
+    await estado();
+    boton('Guardar registro').click();
+    await estado();
+    expect(consultar).toHaveBeenCalledWith('confirmar_contingencia',
+      jasmine.objectContaining({ id: 81, evidencia: 'Recuento sintético de retorno' }), jasmine.any(String));
+    expect(root.textContent).toContain('Devuelto');
+  }, 25_000);
+
+  it('distingue los rechazos PostgreSQL de una respuesta de red incierta', () => {
+    for (const code of ['55P03', '40001', '40P01']) {
+      const error = errorEscrituraCaja({ message: 'Error sintético', code }, 500);
+      expect(error.tipo).toBe('concurrencia');
+      expect(error.message).toContain('Este intento se rechazó');
+      expect(esEscrituraIncierta(error)).toBeFalse();
+    }
+    const cancelado = errorEscrituraCaja({ code: '57014', message: 'canceling statement due to statement timeout' }, 500);
+    expect(cancelado.tipo).toBe('rechazo');
+    expect(esEscrituraIncierta(cancelado)).toBeFalse();
+    const red = { code: '', message: 'falló la conexión' };
+    expect(errorEscrituraCaja(red, 0).message).toContain('Verifique el historial');
+    expect(errorEscrituraCaja(red, 0, true).message).toContain('clave original');
+    expect(esEscrituraIncierta(errorEscrituraCaja(red, 0))).toBeTrue();
+  });
+
   it('distingue Caja preparada de Caja autorizada y entrega sin crear un cotejo bancario', async () => {
     const panel = { ...structuredClone(base), caja_preparada: true };
     const pen: EstadoCaja = {
@@ -173,14 +245,13 @@ describe('FIN-004 Bóveda', () => {
     ]);
   }, 25_000);
 
-  it('reintenta un arqueo con la misma carga y clave después de perder la respuesta', async () => {
-    let fallar = true;
+  it('conserva la misma clave si el primer reintento de un arqueo incierto encuentra Caja ocupada', async () => {
+    let intentos = 0;
     const consultar = jasmine.createSpy('consultar').and.callFake(async (accion: string) => {
       if (accion==='panel') return base;
-      if (fallar) {
-        fallar = false;
-        throw new SolicitudIncierta('Respuesta no confirmada.');
-      }
+      intentos++;
+      if (intentos === 1) throw new SolicitudIncierta('Respuesta no confirmada.');
+      if (intentos === 2) throw errorEscrituraCaja({ code: '55P03', message: 'recurso ocupado' }, 409);
       return { id: 50, diferencia: -20 };
     });
     const { estado, boton, escribir, root } = montar(consultar);
@@ -198,6 +269,11 @@ describe('FIN-004 Bóveda', () => {
     boton('Reintentar misma solicitud').click();
     await estado();
     expect(consultar.calls.allArgs().filter(args => args[0] === 'arqueo')).toEqual([anterior, anterior]);
+    expect(root.textContent).toContain('Este intento se rechazó');
+    expect(boton('Reintentar misma solicitud')).toBeTruthy();
+    boton('Reintentar misma solicitud').click();
+    await estado();
+    expect(consultar.calls.allArgs().filter(args => args[0] === 'arqueo')).toEqual([anterior, anterior, anterior]);
     expect(root.textContent).toContain('Operación registrada.');
   });
 });

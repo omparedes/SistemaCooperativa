@@ -8,10 +8,45 @@ GRANT USAGE ON SCHEMA fin0041_privado TO authenticated;
 
 CREATE TABLE fin0041_privado.control (
   singleton boolean PRIMARY KEY CHECK (singleton),
-  traslados_autorizados boolean NOT NULL DEFAULT false,
-  escrituras_habilitadas boolean NOT NULL DEFAULT true
+  fase text NOT NULL DEFAULT 'INSTALADO'
+    CHECK (fase IN ('INSTALADO','OBSERVACION','PROTECCION','OPERATIVO','SUSPENDIDO'))
 );
 INSERT INTO fin0041_privado.control(singleton) VALUES(true);
+
+CREATE TABLE fin0041_privado.fases_historial (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  anterior text NOT NULL,
+  nueva text NOT NULL,
+  evidencia text NOT NULL,
+  operador text NOT NULL DEFAULT session_user,
+  fecha timestamptz NOT NULL DEFAULT statement_timestamp()
+);
+
+CREATE TABLE fin0041_privado.contingencias (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  movimiento_id bigint NOT NULL REFERENCES fin004_privado.movimientos,
+  tipo text NOT NULL CHECK (tipo IN ('REASIGNAR','DEVOLVER_ORIGEN')),
+  receptor_anterior uuid NOT NULL REFERENCES auth.users,
+  nuevo_receptor uuid REFERENCES auth.users,
+  solicitante uuid NOT NULL REFERENCES auth.users,
+  motivo text NOT NULL,
+  evidencia text NOT NULL,
+  solicitada_at timestamptz NOT NULL,
+  confirmante uuid REFERENCES auth.users,
+  evidencia_confirmacion text,
+  confirmada_at timestamptz,
+  rechazante uuid REFERENCES auth.users,
+  evidencia_rechazo text,
+  rechazada_at timestamptz,
+  CHECK ((tipo='REASIGNAR')=(nuevo_receptor IS NOT NULL)),
+  CHECK ((confirmante IS NULL)=(confirmada_at IS NULL)),
+  CHECK ((rechazante IS NULL)=(rechazada_at IS NULL)),
+  CHECK (confirmante IS NULL OR confirmante<>solicitante),
+  CHECK (rechazante IS NULL OR rechazante<>solicitante),
+  CHECK (confirmada_at IS NULL OR rechazada_at IS NULL)
+);
+CREATE UNIQUE INDEX fin0041_contingencia_pendiente
+  ON fin0041_privado.contingencias(movimiento_id) WHERE confirmada_at IS NULL AND rechazada_at IS NULL;
 
 CREATE TABLE fin0041_privado.aperturas (
   fecha date NOT NULL,
@@ -50,6 +85,8 @@ CREATE TABLE fin0041_privado.clasificaciones (
 );
 
 ALTER TABLE fin0041_privado.control ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fin0041_privado.fases_historial ENABLE ROW LEVEL SECURITY;
+ALTER TABLE fin0041_privado.contingencias ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fin0041_privado.aperturas ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fin0041_privado.arqueos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fin0041_privado.clasificaciones ENABLE ROW LEVEL SECURITY;
@@ -69,9 +106,14 @@ ALTER TABLE public.recaudacion_abonos
 
 ALTER TABLE fin004_privado.movimientos
   ALTER COLUMN cuenta_id DROP NOT NULL,
+  ADD COLUMN devuelto_at timestamptz,
   DROP CONSTRAINT movimientos_origen_check,
   DROP CONSTRAINT movimientos_destino_check,
+  DROP CONSTRAINT movimientos_estado_check,
   DROP CONSTRAINT movimientos_check2,
+  ADD CHECK (estado IN ('EN_TRANSITO','RECIBIDO','DEVUELTO')),
+  ADD CHECK ((estado='DEVUELTO')=(devuelto_at IS NOT NULL)),
+  ADD CHECK (estado<>'DEVUELTO' OR origen='CAJA' OR destino='CAJA'),
   ADD CHECK ((origen='BOVEDA' AND destino IN ('BANCO','CAJA')) OR (destino='BOVEDA' AND origen IN ('BANCO','CAJA'))),
   ADD CHECK ((origen='BANCO' OR destino='BANCO')=(cuenta_id IS NOT NULL)),
   ADD CHECK ((origen='BANCO' OR (destino='BANCO' AND estado='RECIBIDO'))=(banco_movimiento_id IS NOT NULL));
@@ -83,10 +125,19 @@ CREATE UNIQUE INDEX fin0041_caja_evidencia
 CREATE FUNCTION fin0041_privado.ahora() RETURNS timestamptz
 LANGUAGE sql VOLATILE SET search_path='' AS $$ SELECT statement_timestamp() $$;
 
+CREATE FUNCTION fin0041_privado.fase() RETURNS text
+LANGUAGE sql STABLE SET search_path='' AS $$
+  SELECT coalesce((SELECT c.fase FROM fin0041_privado.control c WHERE singleton),'INSTALADO')
+$$;
+
+CREATE FUNCTION fin0041_privado.protegido() RETURNS boolean
+LANGUAGE sql STABLE SET search_path='' AS $$
+  SELECT fin0041_privado.fase() IN ('PROTECCION','OPERATIVO','SUSPENDIDO')
+$$;
+
 CREATE FUNCTION fin0041_privado.autorizado() RETURNS boolean
 LANGUAGE sql STABLE SET search_path='' AS $$
-  SELECT fin004_privado.habilitado() AND
-    coalesce((SELECT c.traslados_autorizados AND c.escrituras_habilitadas FROM fin0041_privado.control c),false)
+  SELECT fin004_privado.habilitado() AND fin0041_privado.fase()='OPERATIVO'
 $$;
 
 -- Usa la misma fila que 00110. NOWAIT evita ciclos con las RPC legadas que
@@ -130,8 +181,10 @@ LANGUAGE sql STABLE SET search_path='' AS $$
     FROM public.caja_ajustes a WHERE p_moneda='PEN' AND a.fecha=p_fecha
   ), movimientos AS (
     SELECT coalesce(sum(m.importe) FILTER (WHERE m.fecha=p_fecha AND m.origen='CAJA'),0) enviados,
-      coalesce(sum(m.importe) FILTER (WHERE m.destino='CAJA' AND m.recibido_at>=f.desde AND m.recibido_at<f.hasta),0) recibidos,
-      coalesce(sum(m.importe) FILTER (WHERE m.recibido_at IS NULL OR m.recibido_at>=f.hasta),0) transito
+      coalesce(sum(m.importe) FILTER (WHERE (m.destino='CAJA' AND m.recibido_at>=f.desde AND m.recibido_at<f.hasta)
+        OR (m.origen='CAJA' AND m.devuelto_at>=f.desde AND m.devuelto_at<f.hasta)),0) recibidos,
+      coalesce(sum(m.importe) FILTER (WHERE coalesce(m.recibido_at,m.devuelto_at) IS NULL
+        OR coalesce(m.recibido_at,m.devuelto_at)>=f.hasta),0) transito
     FROM fin004_privado.movimientos m CROSS JOIN f WHERE m.moneda=p_moneda AND m.fecha<=p_fecha
       AND (m.origen='CAJA' OR m.destino='CAJA')
   )
@@ -146,6 +199,7 @@ $$;
 CREATE FUNCTION fin0041_privado.estado(p_fecha date,p_moneda text) RETURNS jsonb
 LANGUAGE sql VOLATILE SET search_path='' AS $$
   SELECT jsonb_build_object('fecha',p_fecha,'moneda',p_moneda,
+    'fase',fin0041_privado.fase(),'proteccion_activa',fin0041_privado.protegido(),
     'fuente_preparada',a.fecha IS NOT NULL OR p_fecha=(fin0041_privado.ahora() AT TIME ZONE 'America/Lima')::date,
     'traslados_autorizados',fin0041_privado.autorizado(),'apertura_confirmada',a.fecha IS NOT NULL,
     'apertura',coalesce(c.monto_inicial,a.importe_usd),'contado',arqueo.contado,
@@ -179,6 +233,53 @@ BEGIN
 END
 $$;
 
+-- Disponible solo al propietario de la instalación; cada transición deja evidencia.
+CREATE FUNCTION fin0041_privado.transicionar(p_fase text,p_evidencia text) RETURNS text
+LANGUAGE plpgsql VOLATILE SET search_path='' AS $$
+DECLARE
+  v_anterior text;
+  v_tabla text;
+  v_hoy date := (fin0041_privado.ahora() AT TIME ZONE 'America/Lima')::date;
+BEGIN
+  IF coalesce(length(btrim(p_evidencia)),0) NOT BETWEEN 5 AND 800 THEN
+    RAISE EXCEPTION 'Registre evidencia de autorización de la fase.' USING ERRCODE='22023';
+  END IF;
+  IF p_fase='PROTECCION' AND fin0041_privado.fase()='OBSERVACION' THEN
+    -- La entrada a custodia exige pausa de escritores. El trigger activado
+    -- por catálogo obliga a serializar incluso si el escritor conserva una
+    -- instantánea anterior de la fase. El cambio de revisión fuerza su aborto.
+    LOCK TABLE public.pagos,public.ingresos_internos,public.gastos,public.recaudacion_abonos,
+      public.caja_aperturas,public.caja_ajustes,public.movimientos_bancarios IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+  END IF;
+  PERFORM fin0041_privado.bloquear();
+  v_anterior:=fin0041_privado.fase();
+  IF p_fase IS NULL OR NOT (
+    (v_anterior='INSTALADO' AND p_fase='OBSERVACION')
+    OR (v_anterior='OBSERVACION' AND p_fase='PROTECCION')
+    OR (v_anterior='PROTECCION' AND p_fase='OPERATIVO')
+    OR (v_anterior IN ('OPERATIVO','PROTECCION') AND p_fase='SUSPENDIDO')
+    OR (v_anterior='SUSPENDIDO' AND p_fase='PROTECCION')
+  ) THEN
+    RAISE EXCEPTION 'Transición de custodia no autorizada.' USING ERRCODE='55000';
+  END IF;
+  IF p_fase='OPERATIVO' AND NOT EXISTS (
+    SELECT 1 FROM fin0041_privado.aperturas a WHERE a.fecha=v_hoy
+      AND (fin0041_privado.estado(v_hoy,a.moneda)->>'disponible')::numeric>=0
+  ) THEN
+    RAISE EXCEPTION 'La operación requiere una apertura del día con saldo confirmado.' USING ERRCODE='55000';
+  END IF;
+  IF v_anterior='OBSERVACION' AND p_fase='PROTECCION' THEN
+    FOREACH v_tabla IN ARRAY ARRAY['pagos','ingresos_internos','gastos','recaudacion_abonos',
+      'caja_aperturas','caja_ajustes','movimientos_bancarios'] LOOP
+      EXECUTE format('ALTER TABLE public.%I ENABLE TRIGGER fin0041_guardar_custodia',v_tabla);
+    END LOOP;
+  END IF;
+  UPDATE fin0041_privado.control SET fase=p_fase WHERE singleton;
+  INSERT INTO fin0041_privado.fases_historial(anterior,nueva,evidencia) VALUES(v_anterior,p_fase,btrim(p_evidencia));
+  RETURN p_fase;
+END
+$$;
+
 CREATE FUNCTION fin0041_privado.guarda_sentencia() RETURNS trigger
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $$
 BEGIN
@@ -193,6 +294,7 @@ DECLARE
   v_hoy date := (fin0041_privado.ahora() AT TIME ZONE 'America/Lima')::date;
   v_apertura numeric;
 BEGIN
+  IF NOT fin0041_privado.protegido() THEN RETURN NULL; END IF;
   SELECT c.monto_inicial INTO v_apertura FROM fin0041_privado.aperturas a
   JOIN public.caja_aperturas c ON c.id=a.apertura_caja_id WHERE a.fecha=v_hoy AND a.moneda='PEN';
   IF FOUND AND EXISTS (SELECT 1 FROM fin0041_privado.serie(v_hoy,'PEN') s
@@ -234,6 +336,11 @@ DECLARE
     OR anterior->>'medio_pago' IN ('EFECTIVO','SIN_DETERMINAR','OTRO')
     OR nuevo->>'medio_pago' IN ('EFECTIVO','SIN_DETERMINAR','OTRO');
 BEGIN
+  IF NOT fin0041_privado.protegido() AND v_banco IS NULL AND anterior->>'banco_movimiento_id' IS NULL THEN
+    IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+  END IF;
+  IF NOT fin0041_privado.protegido() THEN PERFORM fin0041_privado.bloquear(); END IF;
   IF TG_TABLE_NAME='caja_aperturas' AND TG_OP<>'INSERT' AND EXISTS (
     SELECT 1 FROM fin0041_privado.aperturas a WHERE a.apertura_caja_id=v_old_id
   ) AND (TG_OP='DELETE' OR f_nueva IS DISTINCT FROM f_anterior
@@ -265,7 +372,7 @@ BEGIN
     SELECT b.tipo INTO v_tipo FROM public.movimientos_bancarios b JOIN public.bancos_cuentas c ON c.id=b.cuenta_id
       WHERE b.id=v_banco AND b.deleted_at IS NULL AND b.tipo=v_grupo AND c.moneda='PEN'
         AND b.monto=(nuevo->>'monto')::numeric AND b.fecha_operacion=f_nueva
-        AND length(btrim(b.nro_operacion))>0;
+        AND length(btrim(b.nro_operacion))>0 FOR SHARE OF b;
     IF v_tipo IS NULL THEN
       RAISE EXCEPTION 'La referencia de Banco debe coincidir en fecha, moneda, importe y tipo.' USING ERRCODE='22023';
     END IF;
@@ -321,7 +428,7 @@ $$;
 CREATE OR REPLACE FUNCTION public.rpc_recaudacion_masiva(
   p_abonos jsonb,p_fecha timestamptz,p_user_id uuid
 ) RETURNS jsonb
-LANGUAGE plpgsql SECURITY DEFINER SET search_path='' SET lock_timeout='4s' AS $$
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE
   v_actor uuid := auth.uid();
   v_item jsonb;
@@ -331,16 +438,22 @@ DECLARE
   v_omitidos integer := 0;
   v_total numeric(12,2) := 0;
   v_fecha timestamptz := coalesce(p_fecha,fin0041_privado.ahora());
+  v_protegido boolean := fin0041_privado.protegido();
+  v_lock_timeout text := current_setting('lock_timeout');
 BEGIN
-  IF v_actor IS NULL OR p_user_id IS DISTINCT FROM v_actor OR NOT EXISTS (
-    SELECT 1 FROM public.perfiles p WHERE p.id=v_actor AND p.activo AND p.rol::text IN ('Administrador','Caja')
-  ) THEN
+  IF v_actor IS NULL OR coalesce(public.get_my_rol()::text,'') NOT IN ('Administrador','Caja')
+    OR (v_protegido AND (p_user_id IS DISTINCT FROM v_actor OR NOT EXISTS (
+      SELECT 1 FROM public.perfiles p WHERE p.id=v_actor AND p.activo AND p.rol::text IN ('Administrador','Caja')
+    ))) THEN
     RAISE EXCEPTION 'Acceso denegado: solo Administrador o Caja puede registrar recaudación.' USING ERRCODE='42501';
   END IF;
   IF jsonb_typeof(p_abonos) IS DISTINCT FROM 'array' OR jsonb_array_length(p_abonos)=0 THEN
     RAISE EXCEPTION 'El listado de abonos no puede estar vacío.' USING ERRCODE='22023';
   END IF;
-  PERFORM fin0041_privado.bloquear();
+  IF v_protegido THEN
+    PERFORM set_config('lock_timeout','4s',true);
+    PERFORM fin0041_privado.bloquear();
+  END IF;
   FOR v_item IN SELECT * FROM jsonb_array_elements(p_abonos) LOOP
     BEGIN
       v_socio:=(v_item->>'socio_id')::bigint;
@@ -350,19 +463,22 @@ BEGIN
         RAISE EXCEPTION 'Socio no disponible.';
       END IF;
       INSERT INTO public.recaudacion_abonos(socio_id,monto,fecha,created_by,medio_pago,evidencia_medio_pago)
-      VALUES(v_socio,v_monto,v_fecha,v_actor,coalesce(v_item->>'medio_pago','SIN_DETERMINAR'),
+      VALUES(v_socio,v_monto,v_fecha,CASE WHEN v_protegido THEN v_actor ELSE p_user_id END,coalesce(v_item->>'medio_pago','SIN_DETERMINAR'),
         nullif(btrim(v_item->>'evidencia_medio_pago'),''));
-      UPDATE public.socios SET saldo_a_favor=saldo_a_favor+v_monto WHERE id=v_socio AND deleted_at IS NULL;
-      IF NOT FOUND THEN RAISE EXCEPTION 'Socio no disponible.'; END IF;
+      UPDATE public.socios SET saldo_a_favor=saldo_a_favor+v_monto
+      WHERE id=v_socio AND (NOT v_protegido OR deleted_at IS NULL);
+      IF v_protegido AND NOT FOUND THEN RAISE EXCEPTION 'Socio no disponible.'; END IF;
       v_insertados:=v_insertados+1;
       v_total:=v_total+v_monto;
     EXCEPTION WHEN lock_not_available OR serialization_failure OR deadlock_detected THEN
-      RAISE;
+      IF v_protegido THEN RAISE; END IF;
+      v_omitidos:=v_omitidos+1;
     WHEN OTHERS THEN
       v_omitidos:=v_omitidos+1;
     END;
   END LOOP;
   IF v_insertados=0 THEN RAISE EXCEPTION 'Ningún abono pudo procesarse. Revisa los datos enviados.'; END IF;
+  IF v_protegido THEN PERFORM set_config('lock_timeout',v_lock_timeout,true); END IF;
   RETURN jsonb_build_object('ok',true,'insertados',v_insertados,'omitidos',v_omitidos,
     'total_abonado',v_total,'fecha',v_fecha);
 END
@@ -374,6 +490,7 @@ BEGIN
   FOREACH t IN ARRAY ARRAY['pagos','ingresos_internos','gastos','recaudacion_abonos','caja_aperturas','caja_ajustes','movimientos_bancarios'] LOOP
     EXECUTE format('CREATE TRIGGER fin0041_guardar_custodia BEFORE INSERT OR UPDATE OR DELETE ON public.%I
       FOR EACH STATEMENT EXECUTE FUNCTION fin0041_privado.guarda_sentencia()',t);
+    EXECUTE format('ALTER TABLE public.%I DISABLE TRIGGER fin0041_guardar_custodia',t);
     IF t<>'movimientos_bancarios' THEN
       EXECUTE format('CREATE TRIGGER fin0041_guardar_fila BEFORE INSERT OR UPDATE OR DELETE ON public.%I
         FOR EACH ROW EXECUTE FUNCTION fin0041_privado.guarda_fila()',t);
@@ -426,10 +543,10 @@ BEGIN
   IF p_solicitud IS NULL OR coalesce(length(v_evidencia),0) NOT BETWEEN 5 AND 800 THEN
     RAISE EXCEPTION 'Indique evidencia verificable y clave de solicitud.' USING ERRCODE='22023';
   END IF;
-  PERFORM fin0041_privado.bloquear();
-  IF NOT EXISTS (SELECT 1 FROM fin0041_privado.control c WHERE c.escrituras_habilitadas) THEN
-    RAISE EXCEPTION 'Las escrituras transaccionales de Caja están desactivadas.' USING ERRCODE='55000';
+  IF NOT fin0041_privado.protegido() THEN
+    RAISE EXCEPTION 'Las escrituras transaccionales de Caja requieren protección activa.' USING ERRCODE='55000';
   END IF;
+  PERFORM fin0041_privado.bloquear();
   SELECT * INTO v_previa FROM fin004_privado.solicitudes WHERE id=p_solicitud;
   IF FOUND THEN
     IF v_previa.actor<>v_actor OR v_previa.accion<>'caja:'||p_accion OR v_previa.datos IS DISTINCT FROM p_datos THEN
@@ -496,15 +613,102 @@ CREATE FUNCTION public.rpc_caja_boveda(p_accion text,p_datos jsonb DEFAULT '{}',
 RETURNS jsonb LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$
   SELECT fin0041_privado.atender(p_accion,p_datos,p_solicitud)
 $$;
+
+CREATE FUNCTION fin0041_privado.contingencia(p_accion text,p_id bigint,p_datos jsonb,p_actor uuid,p_ahora timestamptz)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SET search_path='' AS $$
+DECLARE
+  v_mov fin004_privado.movimientos%ROWTYPE;
+  v_caso fin0041_privado.contingencias%ROWTYPE;
+  v_tipo text := p_datos->>'tipo';
+  v_evidencia text := btrim(p_datos->>'evidencia');
+  v_motivo text := btrim(p_datos->>'motivo');
+  v_nuevo uuid := nullif(p_datos->>'receptor','')::uuid;
+  v_hoy date := (p_ahora AT TIME ZONE 'America/Lima')::date;
+BEGIN
+  IF NOT fin0041_privado.protegido() THEN
+    RAISE EXCEPTION 'Las contingencias requieren protección de custodia.' USING ERRCODE='55000';
+  END IF;
+  PERFORM public.fn_validar_cierre_periodo_servidor(v_hoy,NULL,'Contingencia de custodia');
+  IF coalesce(length(v_evidencia),0) NOT BETWEEN 5 AND 800 THEN
+    RAISE EXCEPTION 'La contingencia requiere una referencia de evidencia.' USING ERRCODE='22023';
+  END IF;
+  IF p_accion='solicitar_contingencia' THEN
+    SELECT * INTO v_mov FROM fin004_privado.movimientos WHERE id=p_id;
+    IF NOT FOUND OR v_mov.estado<>'EN_TRANSITO' THEN
+      RAISE EXCEPTION 'La contingencia requiere un traslado en tránsito.' USING ERRCODE='55000';
+    END IF;
+    IF v_tipo IS NULL OR v_tipo NOT IN ('REASIGNAR','DEVOLVER_ORIGEN')
+      OR coalesce(length(v_motivo),0) NOT BETWEEN 5 AND 500 THEN
+      RAISE EXCEPTION 'Indique tipo y motivo documentado de la contingencia.' USING ERRCODE='22023';
+    END IF;
+    IF v_tipo='REASIGNAR' THEN
+      IF v_nuevo IS NULL OR v_nuevo IN (v_mov.receptor,v_mov.responsable,p_actor)
+        OR NOT fin004_privado.es_admin(v_nuevo) THEN
+        RAISE EXCEPTION 'Designe un Administrador activo distinto del receptor anterior, de quien entrega y del solicitante.'
+          USING ERRCODE='42501';
+      END IF;
+    ELSIF v_nuevo IS NOT NULL OR (v_mov.origen<>'CAJA' AND v_mov.destino<>'CAJA') THEN
+      RAISE EXCEPTION 'La devolución física solo aplica a traslados de Caja y Bóveda sin receptor sustituto.'
+        USING ERRCODE='55000';
+    END IF;
+    INSERT INTO fin0041_privado.contingencias(movimiento_id,tipo,receptor_anterior,nuevo_receptor,solicitante,
+      motivo,evidencia,solicitada_at)
+    VALUES(v_mov.id,v_tipo,v_mov.receptor,v_nuevo,p_actor,v_motivo,v_evidencia,p_ahora)
+    RETURNING * INTO v_caso;
+  ELSE
+    SELECT * INTO v_caso FROM fin0041_privado.contingencias WHERE id=p_id FOR UPDATE;
+    IF NOT FOUND OR v_caso.confirmada_at IS NOT NULL OR v_caso.rechazada_at IS NOT NULL THEN
+      RAISE EXCEPTION 'La contingencia no está pendiente.' USING ERRCODE='55000';
+    END IF;
+    IF p_actor=v_caso.solicitante OR (p_accion='confirmar_contingencia' AND p_actor=v_caso.nuevo_receptor) THEN
+      RAISE EXCEPTION 'Se requiere otro Administrador autorizado.' USING ERRCODE='42501';
+    END IF;
+    SELECT * INTO v_mov FROM fin004_privado.movimientos WHERE id=v_caso.movimiento_id FOR UPDATE;
+    IF NOT FOUND OR v_mov.estado<>'EN_TRANSITO' OR v_mov.receptor<>v_caso.receptor_anterior THEN
+      RAISE EXCEPTION 'El traslado dejó de corresponder a la contingencia.' USING ERRCODE='55000';
+    END IF;
+    IF p_accion='rechazar_contingencia' THEN
+      UPDATE fin0041_privado.contingencias SET rechazante=p_actor,evidencia_rechazo=v_evidencia,rechazada_at=p_ahora
+      WHERE id=v_caso.id RETURNING * INTO v_caso;
+      RETURN to_jsonb(v_caso)||jsonb_build_object('movimiento',to_jsonb(v_mov));
+    ELSIF v_caso.tipo='REASIGNAR' THEN
+      IF NOT fin004_privado.es_admin(v_caso.nuevo_receptor) THEN
+        RAISE EXCEPTION 'El receptor sustituto debe continuar activo.' USING ERRCODE='42501';
+      END IF;
+      UPDATE fin004_privado.movimientos SET receptor=v_caso.nuevo_receptor WHERE id=v_mov.id RETURNING * INTO v_mov;
+    ELSE
+      IF v_mov.origen='CAJA' THEN PERFORM fin0041_privado.validar_disponible(v_hoy,v_mov.moneda); END IF;
+      UPDATE fin004_privado.movimientos SET estado='DEVUELTO',devuelto_at=p_ahora
+      WHERE id=v_mov.id RETURNING * INTO v_mov;
+    END IF;
+    UPDATE fin0041_privado.contingencias SET confirmante=p_actor,evidencia_confirmacion=v_evidencia,confirmada_at=p_ahora
+      WHERE id=v_caso.id RETURNING * INTO v_caso;
+  END IF;
+  RETURN to_jsonb(v_caso)||jsonb_build_object('movimiento',to_jsonb(v_mov));
+END
+$$;
+
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA fin0041_privado FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION fin0041_privado.atender(text,jsonb,uuid) TO authenticated;
 REVOKE ALL ON FUNCTION public.rpc_caja_boveda(text,jsonb,uuid) FROM PUBLIC,anon,authenticated;
 GRANT EXECUTE ON FUNCTION public.rpc_caja_boveda(text,jsonb,uuid) TO authenticated;
 
 -- Conserva la RPC de custodia de 00110 y agrega las rutas Caja y validaciones compartidas.
+CREATE OR REPLACE FUNCTION fin004_privado.saldo(p_moneda text) RETURNS numeric
+LANGUAGE sql STABLE SET search_path='' AS $$
+  SELECT a.importe+coalesce((
+    SELECT sum(CASE WHEN m.origen='BOVEDA' AND m.estado<>'DEVUELTO' THEN -m.importe
+      WHEN m.destino='BOVEDA' AND m.estado='RECIBIDO' THEN m.importe ELSE 0 END)
+    FROM fin004_privado.movimientos m WHERE m.moneda=a.moneda
+  ),0)
+  FROM fin004_privado.aperturas a WHERE a.moneda=p_moneda
+$$;
+
 CREATE OR REPLACE FUNCTION fin004_privado.panel() RETURNS jsonb
 LANGUAGE sql STABLE SET search_path='' AS $$
-  SELECT jsonb_build_object('habilitado',fin004_privado.habilitado(),'caja_habilitada',fin0041_privado.autorizado() AND fin004_privado.habilitado(),'caja_preparada',true,'actor',auth.uid(),
+  SELECT jsonb_build_object('habilitado',fin004_privado.habilitado(),'caja_habilitada',fin0041_privado.autorizado(),
+    'caja_preparada',true,'caja_fase',fin0041_privado.fase(),
+    'caja_recepcion_habilitada',fin0041_privado.protegido() AND fin004_privado.habilitado(),'actor',auth.uid(),
     'saldos',(SELECT jsonb_agg(to_jsonb(s) ORDER BY s.moneda) FROM (
       SELECT c.moneda,a.importe AS inicial,a.fecha AS fecha_apertura,a.evidencia AS evidencia_apertura,
         fin004_privado.saldo(c.moneda) AS saldo,
@@ -515,7 +719,8 @@ LANGUAGE sql STABLE SET search_path='' AS $$
           AND NOT EXISTS (SELECT 1 FROM fin004_privado.justificaciones j WHERE j.arqueo_id=r.id)) AS diferencias
       FROM (VALUES ('PEN'),('USD')) c(moneda) LEFT JOIN fin004_privado.aperturas a USING (moneda)
       LEFT JOIN LATERAL (
-        SELECT sum(m.importe) FILTER (WHERE m.destino='BOVEDA' AND m.estado='RECIBIDO') AS entradas,
+        SELECT sum(m.importe) FILTER (WHERE (m.destino='BOVEDA' AND m.estado='RECIBIDO')
+            OR (m.origen='BOVEDA' AND m.estado='DEVUELTO')) AS entradas,
           sum(m.importe) FILTER (WHERE m.origen='BOVEDA') AS salidas,
           sum(m.importe) FILTER (WHERE m.estado='EN_TRANSITO') AS transito,
           count(*) FILTER (WHERE m.estado='EN_TRANSITO') AS pendientes
@@ -629,6 +834,10 @@ BEGIN
   ELSIF p_accion='historial' THEN
     RETURN coalesce((SELECT jsonb_agg(to_jsonb(e) ORDER BY e.registrado_at,e.evento)
       FROM fin004_privado.eventos e WHERE e.movimiento_id=v_id),'[]');
+  ELSIF p_accion='contingencias' THEN
+    RETURN coalesce((SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id DESC) FROM (
+      SELECT * FROM fin0041_privado.contingencias c WHERE c.movimiento_id=v_id ORDER BY c.id DESC LIMIT 50
+    ) c),'[]');
   ELSIF p_accion='diferencias' THEN
     RETURN coalesce((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id DESC) FROM (
       SELECT a.*,j.motivo AS justificacion,j.evidencia AS evidencia_justificacion
@@ -658,7 +867,11 @@ BEGIN
   END IF;
   -- La fila versionada serializa el saldo y la compuerta. Con una instantánea anterior,
   -- los aislamientos superiores a READ COMMITTED abortan en vez de gastar dos veces.
-  PERFORM fin0041_privado.bloquear();
+  IF fin0041_privado.protegido() THEN
+    PERFORM fin0041_privado.bloquear();
+  ELSE
+    UPDATE fin004_privado.control SET revision=revision+1 WHERE singleton AND habilitado;
+  END IF;
   IF NOT fin004_privado.habilitado() THEN
     RAISE EXCEPTION 'Las escrituras de Bóveda están desactivadas.' USING ERRCODE='55000';
   END IF;
@@ -684,7 +897,10 @@ BEGIN
     PERFORM public.fn_validar_cierre_periodo_servidor(v_hoy,NULL,'Custodia de Bóveda');
   END IF;
 
-  IF p_accion='apertura' THEN
+  IF p_accion IN ('solicitar_contingencia','confirmar_contingencia','rechazar_contingencia') THEN
+    v_resultado:=fin0041_privado.contingencia(p_accion,v_id,p_datos,v_actor,v_ahora);
+
+  ELSIF p_accion='apertura' THEN
     IF v_moneda IS NULL THEN RAISE EXCEPTION 'Indique la moneda.' USING ERRCODE='22023'; END IF;
     INSERT INTO fin004_privado.aperturas(moneda,importe,fecha,evidencia,responsable)
       VALUES(v_moneda,v_importe,v_hoy,v_evidencia,v_actor) RETURNING to_jsonb(aperturas) INTO v_resultado;
@@ -765,9 +981,13 @@ BEGIN
     IF v_actor<>v_mov.receptor THEN
       RAISE EXCEPTION 'Solo el receptor designado puede confirmar la recepción.' USING ERRCODE='42501';
     END IF;
+    IF EXISTS (SELECT 1 FROM fin0041_privado.contingencias c WHERE c.movimiento_id=v_id
+      AND c.confirmada_at IS NULL AND c.rechazada_at IS NULL) THEN
+      RAISE EXCEPTION 'El movimiento tiene una contingencia pendiente.' USING ERRCODE='55000';
+    END IF;
     IF v_mov.origen='CAJA' OR v_mov.destino='CAJA' THEN
-      IF NOT fin0041_privado.autorizado() THEN
-        RAISE EXCEPTION 'Traslados de Caja sin autorización operativa.' USING ERRCODE='55000';
+      IF NOT fin0041_privado.protegido() THEN
+        RAISE EXCEPTION 'La recepción de Caja requiere custodia protegida.' USING ERRCODE='55000';
       END IF;
       IF v_banco IS NOT NULL THEN
         RAISE EXCEPTION 'El traslado de Caja no admite operación bancaria.' USING ERRCODE='22023';

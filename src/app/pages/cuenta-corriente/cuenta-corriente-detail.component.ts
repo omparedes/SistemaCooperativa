@@ -3,6 +3,7 @@ import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { CuentaCorrienteService } from './cuenta-corriente.service';
 import { AuthService } from '../../core/services/auth.service';
 import { CapacidadesSistemaService } from '../../core/services/capacidades-sistema.service';
+import { ErrorEscrituraCaja, esEscrituraIncierta } from '../../shared/utils/errores';
 import { resumirPagoConSaldo } from '../pagos/pago.model';
 import {
   construirFechaPagoLimaISO,
@@ -1466,21 +1467,6 @@ export class CuentaCorrienteDetailComponent implements OnInit {
     }
   }
 
-  private esErrorRespuestaIncierta(e: unknown): boolean {
-    const msg = (e instanceof Error ? e.message : String(e ?? '')).toLowerCase();
-    return (
-      msg.includes('failed to fetch') ||
-      msg.includes('network') ||
-      msg.includes('timeout') ||
-      msg.includes('aborted') ||
-      msg.includes('load failed') ||
-      msg.includes('502') ||
-      msg.includes('503') ||
-      msg.includes('504') ||
-      msg.includes('err_')
-    );
-  }
-
   async guardarAbono(): Promise<void> {
     if (this.guardando()) return;
     const form = this.abonoForm();
@@ -1516,7 +1502,9 @@ export class CuentaCorrienteDetailComponent implements OnInit {
     } catch (e: unknown) {
       const rawMsg = e instanceof Error ? e.message : 'Error al registrar el abono';
       const baseMsg = rawMsg.replace(/\.+$/, '');
-      if (this.esErrorRespuestaIncierta(e)) {
+      if (esEscrituraIncierta(e) ||
+          (this.abonoIntentoIncierto() && e instanceof ErrorEscrituraCaja &&
+            (e.tipo === 'concurrencia' || e.codigo === '57014'))) {
         this.abonoIntentoIncierto.set(true);
         this.errorModal.set(
           `Respuesta incierta (${baseMsg}). El pago pudo registrarse en el servidor: puede reintentar sin duplicar o cerrar esta ventana para verificar el historial antes de volver a cobrar.`,

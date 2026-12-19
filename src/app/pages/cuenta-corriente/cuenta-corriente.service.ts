@@ -1,3 +1,4 @@
+import { errorEscrituraCaja } from '../../shared/utils/errores';
 import { inject, Injectable } from '@angular/core';
 import { SUPABASE_CLIENT } from '../../core/services/supabase.client';
 import { AuthService } from '../../core/services/auth.service';
@@ -115,7 +116,7 @@ export class CuentaCorrienteService {
         : null
     );
 
-    const { data, error } = await this.db.rpc('rpc_procesar_pago', {
+    const { data, error, status } = await this.db.rpc('rpc_procesar_pago', {
       p_puesto_id:        puestoId,
       p_socio_id:         tipo === 'socio'     ? personaId : null,
       p_inquilino_id:     tipo === 'inquilino' ? personaId : null,
@@ -135,7 +136,7 @@ export class CuentaCorrienteService {
       p_expected_saldo:   expectedSaldo ?? null,
       p_es_anticipo_puro: false,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status, true);
     return data as unknown as { codigo_transaccion: string; idempotente?: boolean };
   }
 
@@ -163,7 +164,7 @@ export class CuentaCorrienteService {
         ? crypto.randomUUID()
         : null;
 
-    const { error } = await this.db.rpc('rpc_corregir_recibo_emitido', {
+    const { error, status } = await this.db.rpc('rpc_corregir_recibo_emitido', {
       p_pago_id:             pago.id,
       p_fecha_pago:          fechaPago,
       p_metodo_pago:         pago.metodo_pago,
@@ -174,7 +175,7 @@ export class CuentaCorrienteService {
       p_expected_updated_at: pago.updated_at,
       p_idempotency_key:     idempotencyKey,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
   }
 
   // ── Modificar cargo ───────────────────────────────────────────────────────
@@ -207,12 +208,12 @@ export class CuentaCorrienteService {
   async anularPago(pagoId: number, motivo: string): Promise<void> {
     const userId = (await this.db.auth.getUser()).data.user?.id;
     if (!userId) throw new Error('No autenticado');
-    const { error } = await this.db.rpc('anular_pago', {
+    const { error, status } = await this.db.rpc('anular_pago', {
       p_pago_id:    pagoId,
       p_motivo:     motivo,
       p_usuario_id: userId,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
   }
 
   // ── Ajustes auditados de saldo a favor ────────────────────────────────────

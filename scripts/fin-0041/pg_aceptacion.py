@@ -110,6 +110,8 @@ def main():
       (SELECT to_jsonb(a)-ARRAY['medio_pago','evidencia_medio_pago','banco_movimiento_id'] FROM public.recaudacion_abonos a WHERE a.id=1001));""")
     assert anteriores == tras_instalar
     assert value("SELECT current_setting('server_encoding')||'/'||current_setting('client_encoding');") == "UTF8/UTF8"
+    sql("SELECT fin0041_privado.transicionar('OBSERVACION','Acta sintética de observación');")
+    sql("SELECT fin0041_privado.transicionar('PROTECCION','Acta sintética de protección');")
     reloj("2026-12-18")
     denied(ADMIN,stmt("rpc_caja_boveda","confirmar_apertura",999,moneda="PEN",importe=15040,
                       evidencia="Intento de recuento posterior al cobro"),"jornada sin operaciones")
@@ -129,7 +131,7 @@ def main():
     caja("confirmar_apertura",2,moneda="PEN",importe=15000,evidencia="Acta de recuento de Caja")
     assert estado()["disponible"] == 15000
     denied(ADMIN,traslado_stmt(3,10000,"Guía de entrega sin activar"),"sin autorización operativa")
-    sql("UPDATE fin0041_privado.control SET traslados_autorizados=true WHERE singleton;")
+    sql("SELECT fin0041_privado.transicionar('OPERATIVO','Acta sintética de autorización');")
     denied(ADMIN,traslado_stmt(4,15001,"Guía de efectivo insuficiente"),"Efectivo insuficiente en Caja")
     entrega = entregar(5,10000,"Acta de entrega 10000")
     assert estado()["disponible"]==5000 and estado()["transito"]==10000 and saldo_boveda()==20000

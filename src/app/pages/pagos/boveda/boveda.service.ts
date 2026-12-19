@@ -1,11 +1,17 @@
 import { inject, Injectable } from '@angular/core';
 import { SUPABASE_CLIENT } from '../../../core/services/supabase.client';
+import { errorEscrituraCaja, EscrituraCajaIncierta } from '../../../shared/utils/errores';
+
+export { EscrituraCajaIncierta as SolicitudIncierta };
 
 export type Moneda = 'PEN' | 'USD';
 export type Ubicacion = 'BANCO' | 'BOVEDA' | 'CAJA';
 export type Escritura = 'apertura' | 'entregar' | 'recibir' | 'reversar' | 'arqueo' | 'justificar' |
-  'confirmar_apertura' | 'clasificar_gasto' | 'clasificar_abono' | 'arqueo_caja';
-export type Consulta = 'panel' | 'movimientos' | 'historial' | 'diferencias' | 'buscar_banco';
+  'confirmar_apertura' | 'clasificar_gasto' | 'clasificar_abono' | 'arqueo_caja' |
+  'solicitar_contingencia' | 'confirmar_contingencia' | 'rechazar_contingencia';
+export type Consulta = 'panel' | 'movimientos' | 'historial' | 'diferencias' | 'buscar_banco' | 'contingencias';
+export type FaseCaja = 'INSTALADO' | 'OBSERVACION' | 'PROTECCION' | 'OPERATIVO' | 'SUSPENDIDO';
+export type TipoContingencia = 'REASIGNAR' | 'DEVOLVER_ORIGEN';
 export type MedioMaterial = 'EFECTIVO' | 'TRANSFERENCIA' | 'OTRO' | 'SIN_DETERMINAR';
 export interface EstadoCaja {
   fecha: string;
@@ -76,6 +82,8 @@ export interface Panel {
   habilitado: boolean;
   caja_habilitada: boolean;
   caja_preparada?: boolean;
+  caja_fase?: FaseCaja;
+  caja_recepcion_habilitada?: boolean;
   actor: string;
   saldos: Saldo[];
   cuentas: Cuenta[];
@@ -102,9 +110,24 @@ export interface Movimiento {
   motivo: string;
   evidencia: string;
   observacion: string | null;
-  estado: 'EN_TRANSITO' | 'RECIBIDO';
+  estado: 'EN_TRANSITO' | 'RECIBIDO' | 'DEVUELTO';
+  devuelto_at?: string | null;
   revierte_id: number | null;
   compensacion_id: number | null;
+}
+export interface Contingencia {
+  id: number;
+  tipo: TipoContingencia;
+  motivo: string;
+  evidencia: string;
+  solicitante: string;
+  nuevo_receptor?: string | null;
+  solicitada_at: string;
+  confirmante: string | null;
+  confirmada_at: string | null;
+  evidencia_confirmacion: string | null;
+  rechazada_at?: string | null;
+  evidencia_rechazo?: string | null;
 }
 export interface MovimientoBanco {
   id: number;
@@ -120,8 +143,6 @@ export interface Evento {
   registrado_at: string;
   evidencia: string;
 }
-export class SolicitudIncierta extends Error {}
-
 @Injectable({ providedIn: 'root' })
 export class BovedaService {
   private readonly db = inject(SUPABASE_CLIENT);
@@ -143,12 +164,15 @@ export class BovedaService {
     const { data, error, status } = await this.db.rpc(rpc, {
       p_accion: accion, p_datos: datos, p_solicitud: solicitud ?? null,
     }).abortSignal(plazo);
-    if (plazo.aborted || (error && (!error.code || [502, 503, 504].includes(status)))) {
-      if (solicitud) throw new SolicitudIncierta('No se confirmó la respuesta. Reintente la misma solicitud.');
+    if (error?.code === 'PGRST202' && permitirAusencia) return null;
+    if (error?.code === 'PGRST202') throw new Error('El control de efectivo no está disponible en este servidor.');
+    if (error && solicitud) throw errorEscrituraCaja(error, status, true);
+    if (plazo.aborted && error) {
       throw new Error('No se recibió respuesta de Bóveda. Intente nuevamente.');
     }
-    if (error?.code === 'PGRST202' && permitirAusencia) return null;
-    if (error) throw new Error(error.code === 'PGRST202' ? 'El control de efectivo no está disponible en este servidor.' : error.message);
+    if (error) throw new Error(error.message);
+    if (data === null && solicitud) throw new EscrituraCajaIncierta(
+      'No se confirmó la respuesta. Reintente la misma solicitud con su clave original.');
     return data as T;
   }
 }

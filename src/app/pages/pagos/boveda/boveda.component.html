@@ -12,8 +12,13 @@
       <button type="button" [attr.aria-current]="vista()==='diferencias' ? 'page' : null" [disabled]="ocupado()" (click)="abrir('diferencias')">Diferencias de arqueo</button>
     </nav>
     @if (!p.habilitado) { <p class="mensaje alerta">Solo consulta. La administración suspendió las escrituras de Bóveda.</p> }
+    @if (p.caja_fase; as fase) { <p class="mensaje">Fase operativa de Caja · {{ fase }}</p> }
     @if (!p.caja_habilitada) {
-      <p class="mensaje alerta">Caja → Bóveda y Bóveda → Caja están bloqueados hasta validar el efectivo disponible de Caja en el servidor.</p>
+      @if (p.caja_recepcion_habilitada) {
+        <p class="mensaje alerta">Las nuevas entregas entre Caja y Bóveda están suspendidas. Revise los traslados pendientes para cerrar su custodia.</p>
+      } @else {
+        <p class="mensaje alerta">Caja → Bóveda y Bóveda → Caja están bloqueados hasta validar el efectivo disponible de Caja en el servidor.</p>
+      }
     }
   }
   @if (error()) { <p class="mensaje error" role="alert">{{ error() }}</p> }
@@ -114,7 +119,7 @@
           </select></label>
           <label>Origen<select name="origenFiltro" [(ngModel)]="filtros.origen"><option value="">Todos</option><option value="BOVEDA">Bóveda</option><option value="BANCO">Banco</option>@if (caja().length) { <option value="CAJA">Caja</option> }</select></label>
           <label>Destino<select name="destinoFiltro" [(ngModel)]="filtros.destino"><option value="">Todos</option><option value="BOVEDA">Bóveda</option><option value="BANCO">Banco</option>@if (caja().length) { <option value="CAJA">Caja</option> }</select></label>
-          <label>Estado<select name="estado" [(ngModel)]="filtros.estado"><option value="">Todos</option><option value="EN_TRANSITO">En tránsito</option><option value="RECIBIDO">Recibido</option></select></label>
+          <label>Estado<select name="estado" [(ngModel)]="filtros.estado"><option value="">Todos</option><option value="EN_TRANSITO">En tránsito</option><option value="RECIBIDO">Recibido</option>@if (p.caja_fase) { <option value="DEVUELTO">Devuelto</option> }</select></label>
           <label>Moneda<select name="monedaFiltro" [(ngModel)]="filtros.moneda"><option value="">Todas</option><option>PEN</option><option>USD</option></select></label>
           <button class="primario" type="submit" [disabled]="ocupado()">Buscar</button>
         </form>
@@ -141,6 +146,10 @@
               @if (m.estado==='EN_TRANSITO' && m.receptor===p.actor) {
                 <button class="primario" type="button" [disabled]="!permiso() || ocupado() || !permiteRecibir(m)" (click)="operarMovimiento('recibir',m)">Confirmar recepción</button>
               }
+              @if (p.caja_recepcion_habilitada && m.estado==='EN_TRANSITO' && !contingenciaPendiente() &&
+                   (m.origen==='CAJA' || m.destino==='CAJA' || receptoresContingencia().length)) {
+                <button type="button" [disabled]="!permiso() || ocupado()" (click)="prepararContingencia()">Solicitar contingencia</button>
+              }
               @if (m.estado==='RECIBIDO' && !m.revierte_id && !m.compensacion_id) {
                 <button type="button" [disabled]="!permiso() || ocupado() || ((m.origen==='CAJA' || m.destino==='CAJA') && !permiteTrasladoCaja(m.moneda))" (click)="operarMovimiento('reversar',m)">Registrar compensación</button>
               }
@@ -151,7 +160,8 @@
               <div><dt>Referencia bancaria</dt><dd>{{ m.referencia_bancaria ?? 'Pendiente de cotejo' }}</dd></div>
             }
             <div><dt>Registro</dt><dd>{{ m.registrado_at | date:'dd/MM/yyyy HH:mm':horaLima }}</dd></div>
-            <div><dt>Recepción</dt><dd>{{ m.recibido_at ? (m.recibido_at | date:'dd/MM/yyyy HH:mm':horaLima) : 'Pendiente' }}</dd></div>
+            <div><dt>Recepción</dt><dd>{{ m.recibido_at ? (m.recibido_at | date:'dd/MM/yyyy HH:mm':horaLima) : (m.estado === 'DEVUELTO' ? 'No recibida' : 'Pendiente') }}</dd></div>
+            @if (m.devuelto_at) { <div><dt>Devolución</dt><dd>{{ m.devuelto_at | date:'dd/MM/yyyy HH:mm':horaLima }}</dd></div> }
           </dl>
           <p>{{ m.motivo }} · {{ m.evidencia }}</p>
           @if (m.observacion) { <p>{{ m.observacion }}</p> }
@@ -165,6 +175,27 @@
                 · {{ e.registrado_at | date:'dd/MM/yyyy HH:mm':horaLima }} · {{ e.evidencia }}</li>
             }
           </ul>
+          @if (contingencias().length) {
+            <h3>Contingencias de tránsito</h3>
+            @for (c of contingencias(); track c.id) {
+              <div class="mensaje">
+                <p>{{ c.tipo==='REASIGNAR' ? 'Reasignación de receptor' : 'Devolución física al origen' }}
+                  · {{ c.solicitada_at | date:'dd/MM/yyyy HH:mm':horaLima }}</p>
+                <p>{{ c.motivo }} · {{ c.evidencia }}</p>
+                @if (c.confirmada_at) {
+                  <p>Confirmada el {{ c.confirmada_at | date:'dd/MM/yyyy HH:mm':horaLima }} · {{ c.evidencia_confirmacion }}</p>
+                } @else if (c.rechazada_at) {
+                  <p>Rechazada el {{ c.rechazada_at | date:'dd/MM/yyyy HH:mm':horaLima }} · {{ c.evidencia_rechazo }}</p>
+                } @else {
+                  <p>Pendiente de confirmación independiente.</p>
+                  @if (p.caja_recepcion_habilitada && c.solicitante!==p.actor && c.nuevo_receptor!==p.actor) {
+                    <button type="button" [disabled]="!permiso() || ocupado()" (click)="prepararContingencia(c)">Confirmar contingencia</button>
+                    <button type="button" [disabled]="!permiso() || ocupado()" (click)="prepararContingencia(c,true)">Rechazar contingencia</button>
+                  }
+                }
+              </div>
+            }
+          }
         </article>
       }
     }
@@ -204,6 +235,9 @@
             @case ('clasificar_gasto') { Clasificar medio de un egreso }
             @case ('clasificar_abono') { Clasificar medio de un abono de tarjeta }
             @case ('arqueo_caja') { Registrar arqueo de Caja {{ entrada.moneda }} }
+            @case ('solicitar_contingencia') { Solicitar contingencia de tránsito }
+            @case ('confirmar_contingencia') { Confirmar contingencia de tránsito }
+            @case ('rechazar_contingencia') { Rechazar contingencia de tránsito }
           }
         </h2><button type="button" [disabled]="ocupado() || !!incierta()" (click)="formulario.set(null)">Cerrar formulario</button></header>
         @if (accion==='apertura') { <p>Consigne el efectivo contado y el acta de apertura. El registro confirmado queda asociado a esta moneda.</p> }
@@ -229,6 +263,20 @@
               @for (c of p.custodios; track c.id) { <option [value]="c.id">{{ c.nombre }}</option> }
             </select></label>
           }
+          @if (accion==='solicitar_contingencia') {
+            <label>Medida auditada<select name="tipoContingencia" [(ngModel)]="entrada.tipoContingencia">
+              @if (receptoresContingencia().length) { <option value="REASIGNAR">Reasignar receptor</option> }
+              @if (seleccionado()?.origen==='CAJA' || seleccionado()?.destino==='CAJA') {
+                <option value="DEVOLVER_ORIGEN">Devolución física al origen</option>
+              }
+            </select></label>
+            @if (entrada.tipoContingencia==='REASIGNAR') {
+              <label>Nuevo receptor<select name="nuevoReceptor" [(ngModel)]="entrada.receptor" required>
+                <option value="">Seleccione otro Administrador</option>
+                @for (c of receptoresContingencia(); track c.id) { <option [value]="c.id">{{ c.nombre }}</option> }
+              </select></label>
+            }
+          }
           @if (accion==='apertura' || accion==='entregar' || accion==='arqueo' || accion==='confirmar_apertura' || accion==='arqueo_caja') {
             <label>{{ accion==='entregar' ? 'Importe' : 'Efectivo contado' }} {{ entrada.moneda }}
               <input type="number" name="importe" [(ngModel)]="entrada.importe" (ngModelChange)="entrada.banco_movimiento_id=null"
@@ -253,7 +301,7 @@
               </label>
             }
           }
-          @if (accion==='entregar' || accion==='reversar' || accion==='justificar') {
+          @if (accion==='entregar' || accion==='reversar' || accion==='justificar' || accion==='solicitar_contingencia') {
             <label>Motivo<input name="motivo" [(ngModel)]="entrada.motivo" minlength="5" maxlength="500" required></label>
           }
           @if (accion!=='arqueo') {

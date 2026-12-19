@@ -1,3 +1,4 @@
+import { errorEscrituraCaja } from '../../shared/utils/errores';
 import { inject, Injectable } from '@angular/core';
 import { SUPABASE_CLIENT } from './supabase.client';
 
@@ -72,7 +73,7 @@ export class IngresosInternosService {
     const userId = authData.user?.id;
     if (!userId) throw new Error('Usuario no autenticado');
 
-    const { data, error } = await this.db.rpc('registrar_ingreso_interno', {
+    const { data, error, status } = await this.db.rpc('registrar_ingreso_interno', {
       p_concepto_id: params.concepto_id,
       p_monto:       params.monto,
       p_metodo_pago: params.metodo_pago,
@@ -80,7 +81,7 @@ export class IngresosInternosService {
       p_observacion: params.observacion ?? null,
     });
 
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
     return { id: data as number };
   }
 }

@@ -3,7 +3,7 @@ import { ActivatedRoute, RouterLink } from '@angular/router';
 import { PagosService } from '../../core/services/pagos.service';
 import { CapacidadesSistemaService } from '../../core/services/capacidades-sistema.service';
 import { PdfGeneratorService, ReciboDatos, FormatoImpresion } from '../../core/services/pdf-generator.service';
-import { mensajeAmigable } from '../../shared/utils/errores';
+import { ErrorEscrituraCaja, esEscrituraIncierta, mensajeAmigable } from '../../shared/utils/errores';
 import {
   BusquedaResultado,
   DeudaItem,
@@ -694,7 +694,7 @@ function formatSoles(n: number): string {
 
           <div class="mt-4 flex justify-between">
             <button (click)="irPaso2()"
-                    [disabled]="guardando()"
+                    [disabled]="guardando() || pagoIntentoIncierto()"
                     class="rounded-lg border border-gray-300 px-5 py-2.5 text-sm font-medium text-gray-600 transition hover:bg-gray-50 disabled:opacity-40 dark:border-gray-600 dark:text-gray-300 dark:hover:bg-gray-700">
               ← Atrás
             </button>
@@ -709,7 +709,7 @@ function formatSoles(n: number): string {
                 </svg>
                 Guardando…
               } @else {
-                ✓ Confirmar y Cobrar
+                {{ pagoIntentoIncierto() ? 'Reintentar el mismo cobro' : '✓ Confirmar y Cobrar' }}
               }
             </button>
           </div>
@@ -933,6 +933,7 @@ export class PagoWizardComponent implements OnInit {
   // --- Paso 3 ---
   readonly guardando = signal(false);
   readonly errorGuardado = signal<string | null>(null);
+  readonly pagoIntentoIncierto = signal(false);
   readonly codigoTransaccion = signal<string | null>(null);
   readonly fechaPagoPersistida = signal<Date | null>(null);
   readonly reciboConfirmadoSnapshot = signal<ReciboDatos | null>(null);
@@ -1058,6 +1059,7 @@ export class PagoWizardComponent implements OnInit {
   }
 
   irPaso2(): void {
+    if (this.pagoIntentoIncierto()) return;
     if (!this.seleccionado() || this.deudas().length === 0 || this.bloqueadoPorSaldoEnRevision()) return;
     this.montoRecibido.set(0);
     this.comprobante.set('');
@@ -1128,6 +1130,7 @@ export class PagoWizardComponent implements OnInit {
         expected_saldo: this.saldoAFavor(),
       });
       this.codigoTransaccion.set(resultado.codigo_transaccion);
+      this.pagoIntentoIncierto.set(false);
       const fechaEfectiva = resultado.fecha_pago ? new Date(resultado.fecha_pago) : new Date();
       this.fechaPagoPersistida.set(fechaEfectiva);
       this.reciboConfirmadoSnapshot.set({
@@ -1158,7 +1161,13 @@ export class PagoWizardComponent implements OnInit {
         saldo_utilizado: this.saldoUtilizado(),
       });
     } catch (e: unknown) {
-      this.errorGuardado.set(mensajeAmigable(e, 'No se pudo registrar el pago. Verifique los datos e intente nuevamente.'));
+      const incierto = esEscrituraIncierta(e) ||
+        (this.pagoIntentoIncierto() && e instanceof ErrorEscrituraCaja &&
+          (e.tipo === 'concurrencia' || e.codigo === '57014'));
+      this.pagoIntentoIncierto.set(incierto);
+      this.errorGuardado.set(incierto
+        ? 'El resultado original sigue pendiente de confirmación. Reintente el mismo cobro con su clave original.'
+        : mensajeAmigable(e, 'No se pudo registrar el pago. Verifique los datos e intente nuevamente.'));
     } finally {
       this.guardando.set(false);
     }

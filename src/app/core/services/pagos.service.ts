@@ -1,3 +1,4 @@
+import { errorEscrituraCaja } from '../../shared/utils/errores';
 import { inject, Injectable } from '@angular/core';
 import { SUPABASE_CLIENT } from './supabase.client';
 import {
@@ -331,7 +332,7 @@ export class PagosService {
       }
     }
 
-    const { data, error } = await this.db.rpc('rpc_procesar_pago', {
+    const { data, error, status } = await this.db.rpc('rpc_procesar_pago', {
       p_puesto_id:       puestoPago,
       p_socio_id:        tipoPagador === 'socio'     ? params.resultado.persona_id : null,
       p_inquilino_id:    tipoPagador === 'inquilino' ? params.resultado.persona_id : null,
@@ -348,7 +349,7 @@ export class PagosService {
       p_es_anticipo_puro: params.es_anticipo_puro ?? false,
     });
 
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status, true);
 
     const resultado = data as unknown as {
       pago_id: number;

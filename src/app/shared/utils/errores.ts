@@ -73,10 +73,51 @@ function pareceMensajePropio(msg: string): boolean {
 }
 
 export function mensajeAmigable(e: unknown, fallback: string): string {
+  if (e instanceof ErrorEscrituraCaja) return e.message;
   const crudo = e instanceof Error ? e.message : String(e ?? '');
   if (!crudo) return fallback;
   for (const p of PATRONES) {
     if (p.re.test(crudo)) return p.msg;
   }
   return pareceMensajePropio(crudo) ? crudo : fallback;
+}
+
+export class ErrorEscrituraCaja extends Error {
+  constructor(message: string, readonly codigo: string, readonly tipo: 'concurrencia' | 'rechazo' | 'incierta') {
+    super(message);
+  }
+}
+
+export class EscrituraCajaIncierta extends ErrorEscrituraCaja {
+  constructor(message: string) { super(message, '', 'incierta'); }
+}
+
+export function errorEscrituraCaja(
+  error: { message: string; code?: string }, status?: number, conClaveReutilizable = false,
+): ErrorEscrituraCaja {
+  const codigo = error.code ?? '';
+  if (codigo === '55P03' || codigo === '40001' || codigo === '40P01') {
+    return new ErrorEscrituraCaja(
+      'Otra operación está usando el efectivo. Este intento se rechazó. Actualice los datos y vuelva a intentarlo.',
+      codigo, 'concurrencia');
+  }
+  if (codigo === '57014') {
+    return new ErrorEscrituraCaja(
+      'El servidor canceló este intento antes de completarlo. Actualice los datos y vuelva a intentarlo.',
+      codigo, 'rechazo');
+  }
+  if (status === 0 || (status !== undefined && status >= 500 && !/^[0-9A-Z]{5}$/.test(codigo))
+    || [502, 503, 504].includes(status ?? 0) || (!codigo && esEscrituraIncierta(error))) {
+    return new EscrituraCajaIncierta(conClaveReutilizable
+      ? 'No se confirmó la respuesta. Reintente la misma solicitud con su clave original.'
+      : 'No se confirmó la respuesta. Verifique el historial antes de volver a enviar la operación.');
+  }
+  return new ErrorEscrituraCaja(error.message, codigo, 'rechazo');
+}
+
+export function esEscrituraIncierta(error: unknown): boolean {
+  if (error instanceof ErrorEscrituraCaja) return error.tipo === 'incierta';
+  const objeto = error as { message?: string } | null | undefined;
+  return /failed to fetch|network|timed?s*out|timeout|abort|load failed|50[234]|err_/i.test(
+    typeof error === 'string' ? error : objeto?.message ?? '');
 }
