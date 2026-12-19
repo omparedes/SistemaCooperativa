@@ -1,4 +1,5 @@
 import { inject, Injectable } from '@angular/core';
+import { CapacidadesSistemaService } from '../../../core/services/capacidades-sistema.service';
 import { SUPABASE_CLIENT } from '../../../core/services/supabase.client';
 import {
   CandidatosErpResponse,
@@ -10,6 +11,7 @@ import {
   PersonaCatalogoItem,
   PuestoCatalogoItem,
   ReciboHistoricoResumen,
+  RegularizacionTarjetas,
   ReporteIngresosHistoricosResponse,
   TalonarioHistorico,
   TipoPagadorHistorico,
@@ -18,6 +20,11 @@ import {
 @Injectable({ providedIn: 'root' })
 export class RecibosHistoricosService {
   private readonly db = inject(SUPABASE_CLIENT);
+  private readonly capacidades = inject(CapacidadesSistemaService);
+
+  async cargarCapacidadRegularizacion(): Promise<boolean> {
+    return (await this.capacidades.cargar()).regularizacion_tarjetas === true;
+  }
 
   async cargarCatalogos(): Promise<{
     conceptos: ConceptoCatalogoItem[];
@@ -208,6 +215,33 @@ export class RecibosHistoricosService {
       estado: EstadoReciboHistorico;
       atribucion_estado: string;
     };
+  }
+
+  async guardarRegularizacion(
+    documento: RegularizacionTarjetas & {
+      talonario_id: number;
+      numero_fisico: string;
+      fecha_recibo: string;
+      fuente_documento: string;
+      observacion: string | null;
+      excepcion_fecha: boolean;
+      excepcion_motivo: string | null;
+      estado_inicial?: EstadoReciboHistorico;
+      motivo_anulacion?: string | null;
+    },
+    control: { clave: string } | { id: number; version: string; motivo: string },
+  ): Promise<{
+    recibo_id: number; idempotente: boolean; numero_fisico: string; serie_fisica: string;
+    estado: EstadoReciboHistorico; atribucion_estado: string; version_actual: number; requiere_nueva_revision: boolean;
+  }> {
+    const { data, error } = await this.db.rpc('rpc_rh_guardar_regularizacion', {
+      p_documento: documento,
+      ...('clave' in control
+        ? { p_idempotency_key: control.clave }
+        : { p_recibo_id: control.id, p_expected_updated_at: control.version, p_motivo: control.motivo }),
+    });
+    if (error) throw new Error(error.message);
+    return data;
   }
 
   async editarRecibo(payload: {

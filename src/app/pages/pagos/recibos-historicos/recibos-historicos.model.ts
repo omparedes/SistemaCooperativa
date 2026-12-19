@@ -42,6 +42,27 @@ export interface LineaReciboHistorico {
   observacion: string | null;
 }
 
+export type MetodoRegularizacion = 'Efectivo' | 'Transferencia' | 'Mixto' | 'Otro';
+
+export interface RegularizacionTarjetas {
+  periodo: string;
+  descripcion: string;
+  importe_documental: number | null;
+  metodo_pago: MetodoRegularizacion | null;
+  evidencia: string | null;
+}
+
+export interface RegularizacionReporte {
+  periodo: string;
+  fecha_recibo: string;
+  talonario: string;
+  numero_fisico: string;
+  estado: EstadoReciboHistorico;
+  descripcion: string;
+  importe_documental: number;
+  metodo_pago: MetodoRegularizacion | null;
+}
+
 export interface ReciboHistoricoResumen {
   id: number;
   talonario_id: number;
@@ -63,6 +84,9 @@ export interface ReciboHistoricoResumen {
   atribucion_estado: AtribucionEstado;
   estado: EstadoReciboHistorico;
   total_general: number;
+  regularizacion_tarjetas?: RegularizacionTarjetas | null;
+  excepcion_fecha?: boolean;
+  excepcion_motivo?: string | null;
   subtotal_efectivo: number;
   subtotal_transferencia: number;
   transferencia_sin_referencia: boolean;
@@ -110,6 +134,8 @@ export interface PanelAvanceResponse {
   fecha_hasta_efectiva: string | null;
   cobertura_meta: 'EXACTA' | 'SUMA_TALONARIOS' | 'SIN_META';
   total_documentos: number;
+  recibos_individuales?: number;
+  regularizaciones_tarjetas?: number;
   conciliados: number;
   reconocidos_faltantes: number;
   pendientes_revision: number;
@@ -141,6 +167,7 @@ export interface ReporteIngresosHistoricosResponse {
   historico_conciliado_sin_duplicar: { total: number; cantidad: number };
   conciliados_con_enlace_invalido?: number;
   consolidado_verificado: number | null;
+  regularizaciones_tarjetas?: RegularizacionReporte[];
   alcance_cierre_comparable?: boolean;
   monto_cierre_referencia: number | null;
   diferencia_vs_cierre: number | null;

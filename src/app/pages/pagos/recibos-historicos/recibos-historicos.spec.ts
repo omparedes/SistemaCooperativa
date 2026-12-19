@@ -1,5 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
+import * as XLSX from 'xlsx';
 import { AuthService } from '../../../core/services/auth.service';
 import { CapacidadesSistemaService } from '../../../core/services/capacidades-sistema.service';
 import { SUPABASE_CLIENT } from '../../../core/services/supabase.client';
@@ -129,6 +130,7 @@ describe('FIN-002A.1 Recibos Históricos (capacidades, catálogos, edición y he
         {
           provide: RecibosHistoricosService,
           useValue: {
+            cargarCapacidadRegularizacion: async () => false,
             cargarCatalogos: async () => ({ conceptos: [], personas: [], puestos: [] }),
             listarTalonarios: async () => [],
             listarRecibos: listarSpy,
@@ -168,6 +170,7 @@ describe('FIN-002A.1 Recibos Históricos (capacidades, catálogos, edición y he
         {
           provide: RecibosHistoricosService,
           useValue: {
+            cargarCapacidadRegularizacion: async () => false,
             cargarCatalogos: async () => ({ conceptos: [], personas: [], puestos: [] }),
             listarTalonarios: async () => [],
             registrarRecibo: registrarSpy,
@@ -219,6 +222,7 @@ describe('FIN-002A.1 Recibos Históricos (capacidades, catálogos, edición y he
         {
           provide: RecibosHistoricosService,
           useValue: {
+            cargarCapacidadRegularizacion: async () => false,
             cargarCatalogos: async () => ({ conceptos: [], personas: [], puestos: [] }),
             listarTalonarios: listarTalSpy,
             guardarTalonario: guardarTalSpy,
@@ -261,5 +265,72 @@ describe('FIN-002A.1 Recibos Históricos (capacidades, catálogos, edición y he
       operador_asignado_id: 'op-uuid-123',
     }));
     expect(comp.editandoTalonarioId()).toBeNull();
+  });
+});
+
+describe('FIN-003B.1 Regularizaciones de tarjetas', () => {
+  it('exporta importes documentales en su propia hoja y conserva los montos reconocidos', () => {
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: RecibosHistoricosService, useValue: {} },
+        { provide: AuthService, useValue: {} },
+      ],
+    });
+    const comp = TestBed.createComponent(RecibosHistoricosComponent).componentInstance;
+    const libro = comp.crearLibroReporte({
+      alcance: 'TALONARIO_FISICO', desde: '2026-01-01', hasta: '2026-01-31',
+      digital_erp: null, historico_reconocido_faltante: { total: 0, efectivo: 0, transferencia: 0, cantidad: 0 },
+      historico_provisional_pendiente: { total: 0, cantidad: 0 },
+      historico_conciliado_sin_duplicar: { total: 0, cantidad: 0 },
+      consolidado_verificado: null, monto_cierre_referencia: null, diferencia_vs_cierre: null,
+      por_fecha: [], por_concepto: [], regularizaciones_tarjetas: [{
+        periodo: '2026-01', fecha_recibo: '2026-01-31', talonario: 'SOC-TEST', numero_fisico: '0007',
+        estado: 'REGISTRADO_PENDIENTE', descripcion: 'Regularización sintética', importe_documental: 125, metodo_pago: null,
+      }],
+    });
+    expect(XLSX.utils.sheet_to_json(libro.Sheets['Regularizaciones_Tarjetas'])).toEqual([
+      jasmine.objectContaining({ numero_fisico: '0007', importe_documental: 125, metodo_pago: 'Sin determinar' }),
+    ]);
+    expect(XLSX.utils.sheet_to_json(libro.Sheets['Resumen_Alcance'])).toEqual([
+      jasmine.objectContaining({ historico_reconocido_faltante: 0, provisional_pendiente: 0 }),
+    ]);
+  });
+
+  it('envía el documento sin seleccionar un pagador y conserva la clave ante respuesta incierta', async () => {
+    const guardar = jasmine.createSpy('guardarRegularizacion').and.returnValues(
+      Promise.reject(new Error('network timeout')),
+      Promise.resolve({ recibo_id: 101, serie_fisica: 'SOC', numero_fisico: '0007',
+        estado: 'REGISTRADO_PENDIENTE', atribucion_estado: 'TERCERO', idempotente: true }),
+    );
+    const ordinario = jasmine.createSpy('registrarRecibo');
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: RecibosHistoricosService, useValue: { guardarRegularizacion: guardar, registrarRecibo: ordinario } },
+        { provide: AuthService, useValue: { esAdmin: signal(false), esCaja: signal(true) } },
+      ],
+    });
+    const comp = TestBed.createComponent(RecibosHistoricosComponent).componentInstance;
+    comp.regularizacionHabilitada.set(true);
+    comp.cambiarNaturaleza(true);
+    comp.talonarioId.set(1);
+    comp.numeroFisico.set('0007');
+    comp.datosRegularizacion.set({
+      periodo: '2026-01', descripcion: 'Regularización sintética', importe_documental: 125,
+      metodo_pago: null, evidencia: null,
+    });
+    const clave = comp.idempotencyKey();
+    await comp.guardarRecibo(true);
+    expect(comp.solicitudIncierta()).toBeTrue();
+    await comp.verificarSiYaGuardado();
+    for (const args of guardar.calls.allArgs()) {
+      expect(args[0]).toEqual(jasmine.objectContaining({
+        numero_fisico: '0007', periodo: '2026-01', importe_documental: 125, metodo_pago: null,
+      }));
+      expect(args[0].socio_id).toBeUndefined();
+      expect(args[1]).toEqual({ clave });
+    }
+    expect(guardar).toHaveBeenCalledTimes(2);
+    expect(ordinario).not.toHaveBeenCalled();
+    expect(comp.numeroFisico()).toBe('0008');
   });
 });

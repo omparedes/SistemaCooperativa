@@ -13,17 +13,19 @@ import {
   PersonaCatalogoItem,
   PuestoCatalogoItem,
   ReciboHistoricoResumen,
+  RegularizacionTarjetas,
   ReporteIngresosHistoricosResponse,
   sugerirSiguienteNumeroFisico,
   TalonarioHistorico,
   TipoPagadorHistorico,
 } from './recibos-historicos.model';
+import { CamposRegularizacionTarjetasComponent } from './campos-regularizacion-tarjetas.component';
 import { RecibosHistoricosService } from './recibos-historicos.service';
 
 @Component({
   selector: 'app-recibos-historicos',
   standalone: true,
-  imports: [CommonModule, DecimalPipe],
+  imports: [CommonModule, DecimalPipe, CamposRegularizacionTarjetasComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="mx-auto max-w-7xl space-y-5 p-4 md:p-6">
@@ -123,6 +125,21 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               </div>
             </div>
 
+            @if (regularizacionHabilitada() && (auth.esAdmin() || auth.esCaja())) {
+              <label class="grid gap-1 text-xs">
+                Naturaleza documental
+                <select [disabled]="bloqueadoEnvio()" [value]="capturaRegularizacion() ? 'tarjetas' : 'individual'"
+                        (change)="cambiarNaturaleza(asValue($event) === 'tarjetas')"
+                        class="h-9 rounded-lg border px-2 dark:border-gray-600 dark:bg-gray-700">
+                  <option value="individual">Recibo individual</option>
+                  <option value="tarjetas">Regularización consolidada de tarjetas</option>
+                </select>
+              </label>
+            }
+            @if (capturaRegularizacion()) {
+              <p class="text-xs text-amber-700 dark:text-amber-300">Documento de «Varios». Ocupa su folio físico y se registra sin efecto en ingresos.</p>
+              <app-campos-regularizacion-tarjetas [(documento)]="datosRegularizacion" [deshabilitado]="bloqueadoEnvio()"/>
+            } @else {
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Tipo de pagador *</label>
@@ -269,6 +286,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               }
             </div>
 
+            }
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div>
                 <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Fuente del documento *</label>
@@ -284,7 +302,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                         [value]="estadoInicial()"
                         (change)="estadoInicial.set($any(asValue($event)))">
                   <option value="REGISTRADO_PENDIENTE">Registrado (pendiente revisión)</option>
-                  <option value="BORRADOR">Borrador</option>
+                  @if (!capturaRegularizacion()) { <option value="BORRADOR">Borrador</option> }
                   <option value="OBSERVADO">Observado (evidencia incompleta)</option>
                   <option value="ANULADO">Anulado físicamente</option>
                 </select>
@@ -314,10 +332,12 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
             }
 
             <div class="flex flex-wrap justify-end gap-2 pt-2">
+              @if (!capturaRegularizacion()) {
               <button type="button" (click)="verificarDuplicados()" [disabled]="buscandoCand()"
                       class="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200">
                 {{ buscandoCand() ? 'Buscando...' : 'Verificar duplicados / candidatos ERP' }}
               </button>
+              }
               <button type="button" (click)="guardarRecibo(true)" [disabled]="guardando()"
                       class="rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50">
                 {{ guardando() ? 'Guardando...' : 'Guardar y continuar siguiente' }}
@@ -326,6 +346,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
           </div>
 
           <!-- Panel lateral de candidatos ERP y duplicados -->
+          @if (!capturaRegularizacion()) {
           <div class="space-y-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-dark">
             <h3 class="text-sm font-bold text-gray-800 dark:text-white">Control de Duplicados y Candidatos ERP</h3>
             @if (!candidatos()) {
@@ -352,6 +373,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               </div>
             }
           </div>
+          }
         </div>
       }
 
@@ -370,7 +392,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 <option [value]="tl.id">{{ tl.codigo_talonario }}</option>
               }
             </select>
-            <input type="text" placeholder="N.° físico, pagador o puesto..." class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+            <input type="text" placeholder="Folio, descripción, período o pagador…" class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                    [value]="filtroTexto()" (input)="filtroTexto.set(asValue($event))"/>
             <select class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                     [value]="filtroEstado()" (change)="filtroEstado.set(asValue($event))">
@@ -414,8 +436,8 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                     <td class="py-2 pr-2 font-mono font-semibold">{{ r.codigo_talonario }} · {{ r.serie_fisica }}-{{ r.numero_fisico }}</td>
                     <td class="py-2 pr-2">{{ r.fecha_recibo }}</td>
                     <td class="py-2 pr-2">{{ r.pagador_nombre }} {{ r.numero_puesto ? '(Pto ' + r.numero_puesto + ')' : '' }}</td>
-                    <td class="py-2 pr-2">{{ r.atribucion_estado }}</td>
-                    <td class="py-2 pr-2 text-right font-mono">S/ {{ r.total_general | number:'1.2-2' }}</td>
+                    <td class="py-2 pr-2">{{ r.regularizacion_tarjetas ? 'Regularización documental' : r.atribucion_estado }}</td>
+                    <td class="py-2 pr-2 text-right font-mono">S/ {{ (r.regularizacion_tarjetas?.importe_documental ?? r.total_general) | number:'1.2-2' }}</td>
                     <td class="py-2 pr-2">
                       <span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold dark:bg-gray-700">{{ r.estado }}</span>
                       @if (r.enlace_erp_invalido) {
@@ -500,6 +522,9 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               <div class="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
                 <div class="text-xs text-gray-500">Documentos distintos</div>
                 <div class="mt-1 text-xl font-bold text-gray-800 dark:text-white">{{ p.total_documentos }}</div>
+                @if (p.regularizaciones_tarjetas !== undefined) {
+                  <p class="text-xs">Individuales: {{ p.recibos_individuales }} · Regularizaciones: {{ p.regularizaciones_tarjetas }}</p>
+                }
               </div>
               <div class="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
                 <div class="text-xs text-gray-500">Esperado / Avance ({{ p.cobertura_meta }})</div>
@@ -717,6 +742,23 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
           </div>
 
           @if (reporte(); as rep) {
+            @if (rep.regularizaciones_tarjetas?.length) {
+              <section class="overflow-x-auto rounded-xl border p-3 text-xs dark:border-gray-700">
+                <h3 class="mb-2 font-bold">Regularizaciones de tarjetas · importes documentales</h3>
+                <table class="w-full text-left">
+                  <thead><tr><th>Período</th><th>Fecha de emisión</th><th>Talonario / Folio</th><th>Estado</th><th>Método</th><th class="text-right">Importe</th></tr></thead>
+                  <tbody>
+                    @for (fila of rep.regularizaciones_tarjetas; track fila.talonario + ':' + fila.numero_fisico) {
+                      <tr class="border-t dark:border-gray-700">
+                        <td>{{ fila.periodo }}</td><td>{{ fila.fecha_recibo }}</td><td>{{ fila.talonario }} / {{ fila.numero_fisico }}</td>
+                        <td>{{ fila.estado }}</td><td>{{ fila.metodo_pago ?? 'Sin determinar' }}</td>
+                        <td class="text-right font-mono">S/ {{ fila.importe_documental | number:'1.2-2' }}</td>
+                      </tr>
+                    }
+                  </tbody>
+                </table>
+              </section>
+            }
             <div class="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-900 dark:border-blue-800 dark:bg-blue-900/30 dark:text-blue-200">
               <strong>Alcance: {{ rep.alcance }}</strong> ({{ rep.desde }} al {{ rep.hasta }}). Reporte histórico auxiliar de conciliación; no constituye cierre contable oficial.
               @if ((rep.conciliados_con_enlace_invalido ?? 0) > 0) {
@@ -827,7 +869,8 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               <div>Fecha recibo: <strong>{{ det.cabecera.fecha_recibo }}</strong></div>
               <div>Estado: <strong>{{ det.cabecera.estado }}</strong></div>
               <div>Atribución: <strong>{{ det.cabecera.atribucion_estado }}</strong></div>
-              <div>Total: <strong>S/ {{ det.cabecera.total_general | number:'1.2-2' }}</strong></div>
+              <div>{{ det.cabecera.regularizacion_tarjetas ? 'Importe documental' : 'Total' }}:
+                <strong>S/ {{ (det.cabecera.regularizacion_tarjetas?.importe_documental ?? det.cabecera.total_general) | number:'1.2-2' }}</strong></div>
               <div>Digitador: <strong>{{ det.cabecera.operador_nombre ?? '-' }}</strong></div>
               <div>Fuente: <strong>{{ det.cabecera.fuente_documento }}</strong></div>
               <div class="col-span-2">Evidencia: <strong>{{ det.cabecera.evidencia_conciliacion ?? '-' }}</strong></div>
@@ -839,7 +882,35 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               </div>
             }
 
-            @if (!modoEdicionDetalle()) {
+            @if (det.cabecera.regularizacion_tarjetas; as doc) {
+              @if (modoEdicionDetalle()) {
+                <div class="grid gap-2 text-xs">
+                  <label>Fecha de emisión <input type="date" class="rounded border p-1 dark:bg-gray-700" [value]="edFecha()" (input)="edFecha.set(asValue($event))"/></label>
+                  <label>Fuente <input class="rounded border p-1 dark:bg-gray-700" [value]="edFuente()" (input)="edFuente.set(asValue($event))"/></label>
+                  <app-campos-regularizacion-tarjetas [(documento)]="edRegularizacion" [deshabilitado]="guardando()"/>
+                  <label>Observación <input class="rounded border p-1 dark:bg-gray-700" [value]="edObservacion()" (input)="edObservacion.set(asValue($event))"/></label>
+                  @if (auth.esAdmin()) {
+                    <label><input type="checkbox" [checked]="edExcepcion()" (change)="edExcepcion.set(asChecked($event))"/> Excepción de fecha</label>
+                    @if (edExcepcion()) {
+                      <label>Motivo de excepción <input class="rounded border p-1 dark:bg-gray-700" [value]="edExcepcionMotivo()" (input)="edExcepcionMotivo.set(asValue($event))"/></label>
+                    }
+                  }
+                  <label>Motivo de edición <input class="rounded border p-1 dark:bg-gray-700" [value]="edMotivo()" (input)="edMotivo.set(asValue($event))"/></label>
+                  <button type="button" [disabled]="guardando()" (click)="guardarEdicionDetalle()" class="justify-self-end rounded bg-brand-600 px-3 py-1.5 text-white">
+                    Guardar cambios documentales
+                  </button>
+                </div>
+              } @else {
+                <dl class="grid gap-2 rounded border p-3 text-xs sm:grid-cols-2 dark:border-gray-700">
+                  <div><dt>Naturaleza</dt><dd class="font-semibold">Regularización consolidada de tarjetas</dd></div>
+                  <div><dt>Período</dt><dd>{{ doc.periodo }}</dd></div>
+                  <div><dt>Descripción</dt><dd>{{ doc.descripcion }}</dd></div>
+                  <div><dt>Método</dt><dd>{{ doc.metodo_pago ?? 'Sin determinar' }}</dd></div>
+                  <div><dt>Evidencia documental</dt><dd>{{ doc.evidencia ?? 'Sin evidencia registrada' }}</dd></div>
+                  <div><dt>Observaciones</dt><dd>{{ det.cabecera.observacion ?? '—' }}</dd></div>
+                </dl>
+              }
+            } @else if (!modoEdicionDetalle()) {
               <table class="w-full text-left text-xs">
                 <thead>
                   <tr class="border-b text-gray-500">
@@ -895,14 +966,16 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               </div>
             }
 
-            @if (auth.esAdmin()) {
+            @if (auth.esAdmin() && (!det.cabecera.regularizacion_tarjetas || regularizacionHabilitada())) {
               <div class="space-y-2 rounded-xl border border-gray-200 p-3 dark:border-gray-700">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <h4 class="text-xs font-bold">Revisión / Conciliación (Administrador)</h4>
+                  <h4 class="text-xs font-bold">{{ det.cabecera.regularizacion_tarjetas ? 'Revisión documental' : 'Revisión / Conciliación' }} (Administrador)</h4>
+                  @if (!det.cabecera.regularizacion_tarjetas) {
                   <button type="button" (click)="buscarCandidatosRevision(det.cabecera)"
                           class="rounded border border-blue-500 px-2.5 py-1 text-[11px] font-semibold text-blue-600">
                     Buscar candidatos ERP elegibles
                   </button>
+                  }
                 </div>
 
                 @if (revCandidatos().length > 0) {
@@ -923,23 +996,29 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
                   <select class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                           [value]="revEstado()" (change)="revEstado.set($any(asValue($event)))">
-                    <option value="RECONOCIDO_FALTANTE">RECONOCIDO_FALTANTE</option>
-                    <option value="CONCILIADO_EXISTENTE">CONCILIADO_EXISTENTE</option>
+                    @if (!det.cabecera.regularizacion_tarjetas) {
+                      <option value="RECONOCIDO_FALTANTE">RECONOCIDO_FALTANTE</option>
+                      <option value="CONCILIADO_EXISTENTE">CONCILIADO_EXISTENTE</option>
+                    }
                     <option value="OBSERVADO">OBSERVADO</option>
                     <option value="REGISTRADO_PENDIENTE">REGISTRADO_PENDIENTE</option>
                     <option value="ANULADO">ANULADO</option>
                   </select>
+                  @if (!det.cabecera.regularizacion_tarjetas) {
                   <input type="number" placeholder="ID Pago ERP (si concilia)" [disabled]="revSaldoInicial()"
                          class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                          [value]="revPagoErpId() ?? ''" (input)="revPagoErpId.set(asNumberOrNull($event))"/>
                   <input type="text" placeholder="Evidencia conciliación (obligatoria)"
                          class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                          [value]="revEvidencia()" (input)="revEvidencia.set(asValue($event))"/>
+                  }
                 </div>
+                @if (!det.cabecera.regularizacion_tarjetas) {
                 <label class="flex items-center gap-2 text-xs">
                   <input type="checkbox" [checked]="revSaldoInicial()" (change)="revSaldoInicial.set($any($event.target).checked)"/>
                   Cubierto por saldo inicial / apertura (sin nuevo ingreso; exige evidencia detallada)
                 </label>
+                }
                 <input type="text" placeholder="Motivo obligatorio (mín. 5 car.)"
                        class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                        [value]="revMotivo()" (input)="revMotivo.set(asValue($event))"/>
@@ -1000,6 +1079,9 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly numeroFisico = signal('');
   readonly fechaRecibo = signal('2026-01-02');
   readonly tipoPagador = signal<TipoPagadorHistorico>('socio');
+  readonly regularizacionHabilitada = signal(false);
+  readonly capturaRegularizacion = signal(false);
+  readonly datosRegularizacion = signal<RegularizacionTarjetas>(this.regularizacionVacia());
   readonly busquedaPersona = signal('');
   readonly personaId = signal<number | null>(null);
   readonly terceroNombre = signal('');
@@ -1043,6 +1125,10 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly edFuente = signal('');
   readonly edLineas = signal<LineaReciboHistorico[]>([]);
   readonly edMotivo = signal('');
+  readonly edRegularizacion = signal<RegularizacionTarjetas>(this.regularizacionVacia());
+  readonly edObservacion = signal('');
+  readonly edExcepcion = signal(false);
+  readonly edExcepcionMotivo = signal('');
 
   readonly revEstado = signal<EstadoReciboHistorico>('RECONOCIDO_FALTANTE');
   readonly revPagoErpId = signal<number | null>(null);
@@ -1078,7 +1164,10 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly reporte = signal<ReporteIngresosHistoricosResponse | null>(null);
 
   async ngOnInit(): Promise<void> {
-    const [catsRes, talsRes] = await Promise.allSettled([this.svc.cargarCatalogos(), this.svc.listarTalonarios()]);
+    const [catsRes, talsRes, capacidad] = await Promise.allSettled([
+      this.svc.cargarCatalogos(), this.svc.listarTalonarios(), this.svc.cargarCapacidadRegularizacion(),
+    ]);
+    this.regularizacionHabilitada.set(capacidad.status === 'fulfilled' && capacidad.value);
     const errores: string[] = [];
     if (catsRes.status === 'fulfilled') {
       this.conceptos.set(catsRes.value.conceptos);
@@ -1115,6 +1204,16 @@ export class RecibosHistoricosComponent implements OnInit {
     const tl = this.talonarios().find(t => t.id === id);
     if (tl?.ultimo_numero_fisico) {
       this.numeroFisico.set(sugerirSiguienteNumeroFisico(tl.ultimo_numero_fisico));
+    }
+  }
+
+  cambiarNaturaleza(regularizacion: boolean): void {
+    if (this.bloqueadoEnvio()) return;
+    this.capturaRegularizacion.set(regularizacion);
+    this.candidatos.set(null);
+    this.idempotencyKey.set(this.nuevaUuid());
+    if (regularizacion && this.estadoInicial() === 'BORRADOR') {
+      this.estadoInicial.set('REGISTRADO_PENDIENTE');
     }
   }
 
@@ -1194,7 +1293,18 @@ export class RecibosHistoricosComponent implements OnInit {
     }
     this.guardando.set(true);
     try {
-      const res = await this.svc.registrarRecibo({
+      const res = this.capturaRegularizacion() ? await this.svc.guardarRegularizacion({
+        ...this.datosRegularizacion(),
+        talonario_id: tid,
+        numero_fisico: this.numeroFisico(),
+        fecha_recibo: this.fechaRecibo(),
+        fuente_documento: this.fuenteDocumento(),
+        observacion: this.observacion() || null,
+        estado_inicial: this.estadoInicial(),
+        excepcion_fecha: this.excepcionFecha(),
+        excepcion_motivo: this.excepcionMotivo() || null,
+        motivo_anulacion: this.estadoInicial() === 'ANULADO' ? this.observacion() : null,
+      }, { clave: this.idempotencyKey() }) : await this.svc.registrarRecibo({
         talonario_id: tid,
         numero_fisico: this.numeroFisico(),
         fecha_recibo: this.fechaRecibo(),
@@ -1236,6 +1346,7 @@ export class RecibosHistoricosComponent implements OnInit {
     this.idempotencyKey.set(this.nuevaUuid());
     this.numeroFisico.set(sugerirSiguienteNumeroFisico(ultimoNumero));
     this.lineas.set([this.lineaVacia()]);
+    this.datosRegularizacion.set(this.regularizacionVacia());
     this.observacion.set('');
     this.estadoInicial.set('REGISTRADO_PENDIENTE');
     this.excepcionFecha.set(false);
@@ -1290,6 +1401,7 @@ export class RecibosHistoricosComponent implements OnInit {
       const d = await this.svc.obtenerDetalle(id);
       this.detalleActual.set(d);
       this.revMotivo.set('');
+      this.revEstado.set(d.cabecera.regularizacion_tarjetas ? 'OBSERVADO' : 'RECONOCIDO_FALTANTE');
       this.revEvidencia.set(d.cabecera.evidencia_conciliacion ?? '');
       this.revPagoErpId.set(d.cabecera.pago_erp_vinculado_id);
       this.revSaldoInicial.set(Boolean(d.cabecera.saldo_inicial_cubierto));
@@ -1299,7 +1411,7 @@ export class RecibosHistoricosComponent implements OnInit {
   }
 
   puedeEditarDetalle(cab: ReciboHistoricoResumen): boolean {
-    if (cab.estado === 'ANULADO') return false;
+    if (cab.estado === 'ANULADO' || (cab.regularizacion_tarjetas && !this.regularizacionHabilitada())) return false;
     if (this.auth.esAdmin()) return true;
     const uid = this.auth.perfil()?.id;
     return this.auth.esCaja() && cab.digitado_por === uid && ['BORRADOR', 'REGISTRADO_PENDIENTE', 'OBSERVADO'].includes(cab.estado);
@@ -1316,6 +1428,10 @@ export class RecibosHistoricosComponent implements OnInit {
       this.edFuente.set(det.cabecera.fuente_documento);
       this.edLineas.set(det.detalle.map(d => ({ ...d })));
       this.edMotivo.set('');
+      this.edRegularizacion.set(det.cabecera.regularizacion_tarjetas ?? this.regularizacionVacia());
+      this.edObservacion.set(det.cabecera.observacion ?? '');
+      this.edExcepcion.set(det.cabecera.excepcion_fecha ?? false);
+      this.edExcepcionMotivo.set(det.cabecera.excepcion_motivo ?? '');
     }
   }
 
@@ -1325,11 +1441,21 @@ export class RecibosHistoricosComponent implements OnInit {
 
   async guardarEdicionDetalle(): Promise<void> {
     const det = this.detalleActual();
-    if (!det) return;
+    if (!det || this.guardando()) return;
     this.errorGlobal.set(null);
+    this.guardando.set(true);
     try {
       const cab = det.cabecera;
-      const res = await this.svc.editarRecibo({
+      const res = cab.regularizacion_tarjetas ? await this.svc.guardarRegularizacion({
+        ...this.edRegularizacion(),
+        talonario_id: cab.talonario_id,
+        numero_fisico: cab.numero_fisico,
+        fecha_recibo: this.edFecha(),
+        fuente_documento: this.edFuente(),
+        observacion: this.edObservacion() || null,
+        excepcion_fecha: this.edExcepcion(),
+        excepcion_motivo: this.edExcepcionMotivo() || null,
+      }, { id: cab.id, version: cab.updated_at, motivo: this.edMotivo() }) : await this.svc.editarRecibo({
         recibo_id: cab.id,
         fecha_recibo: this.edFecha(),
         tipo_pagador: cab.tipo_pagador,
@@ -1353,6 +1479,8 @@ export class RecibosHistoricosComponent implements OnInit {
       await this.buscarRecibos(false);
     } catch (e) {
       this.errorGlobal.set(e instanceof Error ? e.message : 'Error guardando edición.');
+    } finally {
+      this.guardando.set(false);
     }
   }
 
@@ -1510,6 +1638,10 @@ export class RecibosHistoricosComponent implements OnInit {
   exportarExcel(): void {
     const rep = this.reporte();
     if (!rep) return;
+    XLSX.writeFile(this.crearLibroReporte(rep), `Reporte_Historico_${rep.desde}_${rep.hasta}.xlsx`);
+  }
+
+  crearLibroReporte(rep: ReporteIngresosHistoricosResponse): XLSX.WorkBook {
     const wb = XLSX.utils.book_new();
     const resumen = [
       {
@@ -1528,7 +1660,13 @@ export class RecibosHistoricosComponent implements OnInit {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumen), 'Resumen_Alcance');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rep.por_fecha), 'Consolidado_Por_Fecha');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rep.por_concepto), 'Historico_Por_Concepto');
-    XLSX.writeFile(wb, `Reporte_Historico_${rep.desde}_${rep.hasta}.xlsx`);
+    if (rep.regularizaciones_tarjetas?.length) {
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rep.regularizaciones_tarjetas.map(fila => ({
+        ...fila, naturaleza: 'Regularización documental de tarjetas',
+        metodo_pago: fila.metodo_pago ?? 'Sin determinar',
+      }))), 'Regularizaciones_Tarjetas');
+    }
+    return wb;
   }
 
   imprimirCopiaHistorica(): void {
@@ -1552,6 +1690,10 @@ export class RecibosHistoricosComponent implements OnInit {
 
   asChecked(ev: Event): boolean {
     return (ev.target as HTMLInputElement).checked;
+  }
+
+  private regularizacionVacia(): RegularizacionTarjetas {
+    return { periodo: '', descripcion: '', importe_documental: null, metodo_pago: null, evidencia: null };
   }
 
   private lineaVacia(): LineaReciboHistorico {
