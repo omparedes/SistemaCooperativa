@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import UUID
 import json
 import sys
+from time import perf_counter
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts/fin-003b1"))
@@ -68,6 +69,11 @@ def fingerprint():
        'RIB',(SELECT concat(last_value,':',is_called) FROM public.seq_codigo_transaccion));""")
 
 
+def referencia_total(importe):
+    return {"moneda":"PEN","importe_erp":importe,"operaciones_erp":1,
+            "categoria_referencia":"OPERACION_FINANCIERA","vigencia":"VIGENTE"}
+
+
 def fixtures():
     sql(f"""
       INSERT INTO auth.users(id,email) VALUES
@@ -79,6 +85,16 @@ def fixtures():
       INSERT INTO public.socios(id,nombres,apellidos,dni,fecha_ingreso) VALUES(700,'Socio','Sintético','90000700','2026-01-01');
       INSERT INTO public.recibos_historicos_talonarios(id,codigo_talonario,serie,tipo_pagador_objetivo,rango_desde,rango_hasta)
         VALUES(700,'TEST-SOC','SOC','socio',1,100);
+      INSERT INTO public.giros(id,nombre) VALUES(1001,'Giro sintético FIN002B');
+      INSERT INTO public.puestos(id,codigo_puesto,giro_id) VALUES(1001,'PUESTO-FIN002B',1001);
+      INSERT INTO public.inquilinos(id,nombres,apellidos,dni) VALUES(701,'Inquilino','Sintético','90000701');
+      INSERT INTO public.pagos(id,codigo_transaccion,socio_id,inquilino_id,puesto_id,fecha_pago,monto_total,metodo_pago,saldo_utilizado_snapshot)
+        VALUES (1001,'RIB-20260204-000101',700,NULL,1001,'2026-02-04 21:00:00-05',50.25,'Efectivo',10),
+          (1002,'RIB-20260204-000102',NULL,701,1001,'2026-02-04 22:00:00-05',50.25,'Efectivo',0),
+          (1003,'RIB-20260204-000103',700,NULL,1001,'2026-02-04 23:00:00-05',0,'Efectivo',15);
+      UPDATE public.pagos SET comprobante='OPERACION-RIB-A' WHERE id=1001;
+      INSERT INTO public.recaudacion_abonos(id,socio_id,monto,fecha)
+        VALUES(1001,700,50.25,'2026-02-04 21:00:00-05');
       INSERT INTO public.categorias_gasto(id,nombre) VALUES(1001,'Categoría sintética');
       INSERT INTO public.bancos_cuentas(id,nombre_banco,numero_cuenta) VALUES
         (1001,'Banco sintético','TEST-0001'),(1002,'Banco sintético','TEST-0002');
@@ -163,7 +179,7 @@ def main():
     check("Indicios, contraste verificable, faltante manual, OCC, edición, anulación/reapertura y versiones.")
 
     combined=role_json(ADMIN,"SELECT public.rpc_hd_consultar('2026-01-01','2026-12-31');")
-    assert combined["total"]==5 and combined["erp"]==[{"moneda":"PEN","importe_erp":20,"operaciones_erp":1}]
+    assert combined["total"]==5 and combined["erp"]==[referencia_total(20)]
     assert all({'estado','moneda','por_revisar','posibles_faltantes','contrastes_con_diferencia'}<=g.keys() for g in combined["resumen"])
     assert sum(g["cantidad"] for g in combined["avance"])==5
     apply("supabase/rollback/00108_rollback.sql")
@@ -179,13 +195,69 @@ def main():
     # Simula una rectificación posterior del ERP en el contenedor. Dos instantáneas
     # del mismo registro no deben volver aditivo el importe de referencia del panel.
     sql("UPDATE public.gastos SET monto=22 WHERE id=1001;")
+    changed=role_json(ADMIN,f"SELECT public.rpc_hd_detalle({expense['id']});")['documento']
+    assert changed['vigencia_contraste']=='MODIFICADA' and changed['contraste']['importe']==20
     nuevo_corte = fingerprint()
     another = role_json(ADMIN,save(capture("EGRESO","GASTO-02",importe=22),17))
     role_json(ADMIN,review(another,"CONTRASTE",",'GASTOS',1001"))
     final = role_json(ADMIN,"SELECT public.rpc_hd_consultar('2026-01-01','2026-12-31');")
-    assert final["erp"]==[{"moneda":"PEN","importe_erp":22,"operaciones_erp":1}]
+    assert final["erp"]==[referencia_total(22)]
     assert fingerprint()==nuevo_corte
     check("Una referencia ERP se cuenta una sola vez incluso si su importe cambió entre contrastes.")
+
+    documental = role_json(ADMIN,save(capture("INGRESO","DOC-RH",fecha="2026-01-31"),20))
+    rh = role_json(ADMIN,"SELECT (public.rpc_rh_listar_recibos(p_numero=>'0002')->'items'->0->>'id')::int")
+    con_doc = role_json(ADMIN,review(documental,"CONTRASTE",f",'RECIBOS_HISTORICOS',{rh}"))
+    assert con_doc['contraste']['categoria_referencia']=='REGULARIZACION_INFORMATIVA'
+    solo_doc=role_json(ADMIN,"SELECT public.rpc_hd_consultar('2026-01-01','2026-01-31');")
+    assert len(solo_doc['erp'])==1 and solo_doc['erp'][0]['categoria_referencia']=='REGULARIZACION_INFORMATIVA'
+    sql(f"UPDATE public.gastos SET deleted_at=now(), anulado_por='{ADMIN}', motivo_anulacion='Anulación sintética' WHERE id=1001;")
+    cancelled=role_json(ADMIN,f"SELECT public.rpc_hd_detalle({expense['id']});")['documento']
+    assert cancelled['vigencia_contraste']=='ANULADA' and cancelled['contraste']['importe']==20
+    check("R1: separación de naturaleza y alerta de modificaciones/anulaciones sin cambiar el snapshot.")
+
+    loc = capture("INGRESO", "MISMO", referencia=None, ubicacion_fuente="Página 2, fila 11")
+    sibling = dict(loc, ubicacion_fuente="Página 2, fila 12")
+    rec = role_json(C1,save(loc,21))
+    assert role_json(C1,save(sibling,22))['id']!=rec['id']
+    assert role_json(C1,save(loc,21))['idempotente']
+    denied(C1,save(dict(loc,ubicacion_fuente=None),23),"ubicación real")
+    rec = role_json(ADMIN,review(rec,"ANULADO"))
+    denied(C1,save(dict(loc,descripcion="Corrección de transcripción",importe=70),24),"misma identidad")
+    denied(C1,save(dict(loc,ubicacion_fuente="  PÁGINA 2,  FILA 11 "),25),"misma identidad")
+    edit_loc=dict(sibling,ubicacion_fuente='Página 2, fila 14')
+    own=role_json(C1,save(sibling,22))
+    role_json(C1,f"SELECT public.rpc_hd_guardar({quote_doc(edit_loc)},p_id=>{own['id']},p_version=>{own['version']},p_motivo=>'Corregir ubicación');")
+    denied(C1,save(sibling,29),"misma identidad")
+    check("R2: admite filas contiguas de igual importe y conserva la identidad al anular.")
+
+    bank = role_json(ADMIN,save(capture("BANCO","OPERACION-RIB-A",clasificacion="RECAUDACION_DEPOSITADA",
+      operacion="DEPOSITO",cuenta_destino_id=None),26))
+    bank_detail = role_json(ADMIN,f"SELECT public.rpc_hd_detalle({bank['id']});")
+    assert {r['origen'] for r in bank_detail['indicios']} >= {'PAGOS_RIB','ABONOS_TARJETA'}
+    rib = [r for r in bank_detail['indicios'] if r['origen']=='PAGOS_RIB']
+    assert {r['id'] for r in rib}>={1001,1002} and any(r['saldo_aplicado']==10 and r['coincidencia']=='REFERENCIA_FECHA_IMPORTE' for r in rib)
+    pure = role_json(ADMIN,review(bank,"CONTRASTE",",'PAGOS_RIB',1003"))
+    assert pure['contraste']['categoria_referencia']=='APLICACION_SALDO' and pure['contraste']['importe']==0
+    denied(C1,f"SELECT public.rpc_hd_detalle({bank['id']});","no disponible")
+    check("R3: RIB de socio e inquilino, abono anterior de tarjeta y aplicación de saldo sin ingreso.")
+
+    sample_before=fingerprint()
+    sql(role(ADMIN,'''SELECT public.rpc_hd_guardar(jsonb_build_object(
+      'tipo','BANCO','fecha',DATE '2026-02-04','periodo',DATE '2026-02-01','importe',50.25,
+      'moneda','PEN','cuenta_id',1001,'operacion','DEPOSITO','clasificacion','RECAUDACION_DEPOSITADA',
+      'descripcion','Lote de rendimiento sintético','fuente','Archivo sintético masivo',
+      'ubicacion_fuente','Fila '||g), p_solicitud=>gen_random_uuid()) FROM generate_series(1,1000) g;'''))
+    start = perf_counter()
+    first = role_json(ADMIN,"SELECT public.rpc_hd_consultar('2026-02-04','2026-02-04',p_tipo=>'BANCO',p_limite=>50);")
+    search_ms = (perf_counter()-start)*1000
+    start = perf_counter()
+    exported = role_json(ADMIN,"SELECT public.rpc_hd_consultar('2026-02-04','2026-02-04',p_tipo=>'BANCO',p_limite=>1000);")
+    export_ms = (perf_counter()-start)*1000
+    assert len(first['items'])==50 and len(exported['items'])==1000 and exported['total']>=1000
+    assert search_ms<3000 and export_ms<15000
+    assert fingerprint()==sample_before
+    check(f"Rendimiento {exported['total']} documentos: búsqueda 50 filas {search_ms:.0f} ms; exportación 1000 filas {export_ms:.0f} ms.")
 
 if __name__ == "__main__":
     try:

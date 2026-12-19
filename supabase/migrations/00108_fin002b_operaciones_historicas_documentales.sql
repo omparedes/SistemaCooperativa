@@ -38,6 +38,12 @@ CREATE TABLE fin002b_privado.documentos (
     WHEN 'EGRESO' THEN concepto_id IS NULL AND categoria_id IS NOT NULL
     ELSE concepto_id IS NULL AND categoria_id IS NULL AND cuenta_id IS NOT NULL END)
 );
+-- Una edición puede corregir la identidad, pero nunca libera las ubicaciones ya digitadas.
+CREATE TABLE fin002b_privado.identidades (
+  huella bytea PRIMARY KEY,
+  documento_id bigint NOT NULL REFERENCES fin002b_privado.documentos
+);
+ALTER TABLE fin002b_privado.identidades ENABLE ROW LEVEL SECURITY;
 CREATE INDEX documentos_fecha_idx ON fin002b_privado.documentos(fecha, tipo, id);
 CREATE TABLE fin002b_privado.versiones (
   documento_id bigint NOT NULL REFERENCES fin002b_privado.documentos,
@@ -64,32 +70,83 @@ $$;
 
 CREATE FUNCTION fin002b_privado.normalizar(p_texto text) RETURNS text
 LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
-  SELECT lower(regexp_replace(trim(coalesce(p_texto,'')), '[[:space:]]+', ' ', 'g'))
+  SELECT lower(btrim(regexp_replace(coalesce(p_texto,''), '[[:space:]]+', ' ', 'g')))
 $$;
 
 -- Proyección privada de registros ya existentes. Solo lectura; no se llama a RPCs de cobro.
-CREATE FUNCTION fin002b_privado.fuentes(p_tipo text,p_desde date,p_hasta date,p_cuenta bigint,p_clase text)
-RETURNS TABLE(origen text,id bigint,fecha date,importe numeric,moneda text,referencia text,descripcion text,anulado boolean)
+CREATE FUNCTION fin002b_privado.fuentes(p_tipo text,p_desde date,p_hasta date,p_cuenta bigint,p_clase text,
+  p_origen text DEFAULT NULL,p_id bigint DEFAULT NULL)
+RETURNS TABLE(origen text,id bigint,fecha date,importe numeric,moneda text,referencia text,descripcion text,anulado boolean,
+  categoria_referencia text, naturaleza text, saldo_aplicado numeric, huella_origen text, referencia_alterna text)
 LANGUAGE sql STABLE SET search_path = '' AS $$
   SELECT 'INGRESOS_INTERNOS',i.id,(i.fecha_ingreso AT TIME ZONE 'America/Lima')::date,i.monto,'PEN',
-    NULL::text,c.nombre,i.deleted_at IS NOT NULL
+    NULL::text,c.nombre,i.deleted_at IS NOT NULL,'OPERACION_FINANCIERA','Otro ingreso registrado',NULL::numeric,md5(to_jsonb(i)::text),NULL::text
   FROM public.ingresos_internos i JOIN public.conceptos c ON c.id=i.concepto_id
   WHERE (p_tipo='INGRESO' OR (p_tipo='BANCO' AND p_clase IN ('YA_REGISTRADA','RECAUDACION_DEPOSITADA')))
+    AND (p_origen IS NULL OR p_origen='INGRESOS_INTERNOS') AND (p_id IS NULL OR i.id=p_id)
     AND i.fecha_ingreso>=p_desde::timestamp AT TIME ZONE 'America/Lima'
     AND i.fecha_ingreso<(p_hasta+1)::timestamp AT TIME ZONE 'America/Lima'
   UNION ALL
-  SELECT 'GASTOS',g.id,g.fecha,g.monto,'PEN',g.comprobante_ref,c.nombre,g.deleted_at IS NOT NULL
+  SELECT 'GASTOS',g.id,g.fecha,g.monto,'PEN',g.comprobante_ref,c.nombre,g.deleted_at IS NOT NULL,
+    'OPERACION_FINANCIERA','Egreso registrado',NULL::numeric,md5(to_jsonb(g)::text),NULL::text
   FROM public.gastos g JOIN public.categorias_gasto c ON c.id=g.categoria_gasto_id
   WHERE (p_tipo='EGRESO' OR (p_tipo='BANCO' AND p_clase='YA_REGISTRADA')) AND g.fecha BETWEEN p_desde AND p_hasta
+    AND (p_origen IS NULL OR p_origen='GASTOS') AND (p_id IS NULL OR g.id=p_id)
   UNION ALL
-  SELECT 'BANCO',m.id,m.fecha_operacion,m.monto,b.moneda,m.nro_operacion,m.tipo,m.deleted_at IS NOT NULL
+  SELECT 'BANCO',m.id,m.fecha_operacion,m.monto,b.moneda,m.nro_operacion,m.tipo,m.deleted_at IS NOT NULL,
+    CASE WHEN p_clase IN ('TRASLADO_INTERNO','RECAUDACION_DEPOSITADA') THEN p_clase ELSE 'MOVIMIENTO_BANCARIO' END,
+    'Movimiento bancario observado',NULL::numeric,md5((jsonb_build_array(to_jsonb(m),b.moneda))::text),NULL::text
   FROM public.movimientos_bancarios m JOIN public.bancos_cuentas b ON b.id=m.cuenta_id
   WHERE p_tipo='BANCO' AND m.fecha_operacion BETWEEN p_desde AND p_hasta AND m.cuenta_id=p_cuenta
+    AND (p_origen IS NULL OR p_origen='BANCO') AND (p_id IS NULL OR m.id=p_id)
   UNION ALL
   SELECT 'RECIBOS_HISTORICOS',r.id,r.fecha_recibo,coalesce((r.regularizacion_tarjetas->>'importe_documental')::numeric,r.total_general),
-    'PEN',r.numero_fisico,'Folio existente en FIN-002A',r.estado='ANULADO'
+    'PEN',r.numero_fisico,'Folio existente en FIN-002A',r.estado='ANULADO',
+    CASE WHEN r.regularizacion_tarjetas IS NULL THEN 'DOCUMENTO_HISTORICO' ELSE 'REGULARIZACION_INFORMATIVA' END,
+    'Soporte documental',NULL::numeric,md5(to_jsonb(r)::text),NULL::text
   FROM public.recibos_historicos r
   WHERE p_tipo='INGRESO' AND r.fecha_recibo BETWEEN p_desde AND p_hasta
+    AND (p_origen IS NULL OR p_origen='RECIBOS_HISTORICOS') AND (p_id IS NULL OR r.id=p_id)
+  UNION ALL
+  SELECT 'PAGOS_RIB',r.id,(r.fecha_pago AT TIME ZONE 'America/Lima')::date,r.monto_total,'PEN',
+    r.codigo_transaccion,CASE WHEN r.socio_id IS NOT NULL THEN 'Pago individual de socio' ELSE 'Pago individual de inquilino' END,
+    r.deleted_at IS NOT NULL,
+    CASE WHEN r.monto_total=0 AND r.saldo_utilizado_snapshot>0 THEN 'APLICACION_SALDO'
+         WHEN r.monto_total=0 THEN 'SIN_ENTRADA_MONETARIA'
+         ELSE 'OPERACION_FINANCIERA' END,
+    CASE WHEN r.monto_total=0 THEN 'Sin entrada monetaria'
+         WHEN r.saldo_utilizado_snapshot>0 THEN 'Entrada monetaria y aplicación de saldo'
+         WHEN r.saldo_utilizado_snapshot IS NULL THEN 'Entrada monetaria; saldo aplicado indeterminado'
+         ELSE 'Entrada monetaria' END,
+    r.saldo_utilizado_snapshot,md5(to_jsonb(r)::text),r.comprobante
+  FROM public.pagos r
+  WHERE p_tipo='BANCO' AND fin002b_privado.rol()='Administrador'
+    AND p_clase IN ('RECAUDACION_DEPOSITADA','YA_REGISTRADA','INGRESO_TERCERO','POR_IDENTIFICAR')
+    AND r.codigo_transaccion LIKE 'RIB-%'
+    AND (r.socio_id IS NOT NULL OR r.inquilino_id IS NOT NULL)
+    AND (p_origen IS NULL OR p_origen='PAGOS_RIB') AND (p_id IS NULL OR r.id=p_id)
+    AND r.fecha_pago>=p_desde::timestamp AT TIME ZONE 'America/Lima'
+    AND r.fecha_pago<(p_hasta+1)::timestamp AT TIME ZONE 'America/Lima'
+  UNION ALL
+  SELECT 'ABONOS_TARJETA',r.id,(r.fecha AT TIME ZONE 'America/Lima')::date,r.monto,'PEN',NULL,'Abono de tarjeta ya registrado',r.deleted_at IS NOT NULL,
+    'ABONO_TARJETA','Abono previo al saldo a favor',NULL::numeric,md5(to_jsonb(r)::text),NULL::text
+  FROM public.recaudacion_abonos r
+  WHERE p_tipo='BANCO' AND fin002b_privado.rol()='Administrador'
+    AND p_clase IN ('RECAUDACION_DEPOSITADA','YA_REGISTRADA','INGRESO_TERCERO','POR_IDENTIFICAR')
+    AND r.fecha>=p_desde::timestamp AT TIME ZONE 'America/Lima'
+    AND r.fecha<(p_hasta+1)::timestamp AT TIME ZONE 'America/Lima'
+    AND (p_origen IS NULL OR p_origen='ABONOS_TARJETA') AND (p_id IS NULL OR r.id=p_id)
+$$;
+
+CREATE FUNCTION fin002b_privado.vigencia(d fin002b_privado.documentos)
+RETURNS text LANGUAGE sql STABLE SET search_path = '' AS $$
+  SELECT CASE WHEN d.contraste IS NULL THEN NULL ELSE coalesce((
+    SELECT CASE WHEN f.anulado THEN 'ANULADA'
+      WHEN f.huella_origen IS DISTINCT FROM d.contraste->>'huella_origen' THEN 'MODIFICADA'
+      ELSE 'VIGENTE' END
+    FROM fin002b_privado.fuentes(d.tipo,DATE '1900-01-01',DATE '2100-12-31',d.cuenta_id,d.clasificacion,
+      d.contraste->>'origen',(d.contraste->>'id')::bigint) f
+  ), 'NO_DISPONIBLE') END
 $$;
 
 CREATE FUNCTION fin002b_privado.indicios(p_tipo text,p_fecha date,p_importe numeric,p_moneda text,p_ref text,p_cuenta bigint,p_clase text)
@@ -99,6 +156,7 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
     SELECT f.*,
       CASE WHEN fin002b_privado.normalizar(p_ref)<>'' AND
         (fin002b_privado.normalizar(f.referencia)=fin002b_privado.normalizar(p_ref)
+          OR fin002b_privado.normalizar(f.referencia_alterna)=fin002b_privado.normalizar(p_ref)
           OR (f.origen='RECIBOS_HISTORICOS' AND public.fn_rh_extraer_folio_numerico(p_ref) IS NOT NULL
              AND public.fn_rh_extraer_folio_numerico(f.referencia)=public.fn_rh_extraer_folio_numerico(p_ref)))
       THEN CASE WHEN f.fecha=p_fecha AND f.importe=p_importe
@@ -109,6 +167,7 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
       (f.fecha=p_fecha AND f.importe=p_importe)
       OR (fin002b_privado.normalizar(p_ref)<>'' AND
           (fin002b_privado.normalizar(f.referencia)=fin002b_privado.normalizar(p_ref)
+          OR fin002b_privado.normalizar(f.referencia_alterna)=fin002b_privado.normalizar(p_ref)
            OR (f.origen='RECIBOS_HISTORICOS' AND public.fn_rh_extraer_folio_numerico(p_ref) IS NOT NULL
             AND public.fn_rh_extraer_folio_numerico(f.referencia)=public.fn_rh_extraer_folio_numerico(p_ref)))))
     ORDER BY (f.fecha=p_fecha AND f.importe=p_importe) DESC,f.anulado,f.fecha,f.id
@@ -119,7 +178,7 @@ $$;
 CREATE FUNCTION fin002b_privado.visible(d fin002b_privado.documentos) RETURNS jsonb
 LANGUAGE sql STABLE SET search_path = '' AS $$
   SELECT (to_jsonb(d)-ARRAY['huella','solicitud','contenido_inicial'])
-    || jsonb_build_object('operador',coalesce(p.nombres, 'Operador sin nombre'),
+    || jsonb_build_object('operador',coalesce(p.nombres, 'Operador sin nombre'), 'vigencia_contraste',fin002b_privado.vigencia(d),
        'concepto',c.nombre,'categoria',g.nombre,
        'cuenta',CASE WHEN b.id IS NOT NULL THEN b.nombre_banco || ' · ' || right(b.numero_cuenta,4) END,
        'cuenta_destino',CASE WHEN bd.id IS NOT NULL THEN bd.nombre_banco || ' · ' || right(bd.numero_cuenta,4) END)
@@ -148,8 +207,9 @@ DECLARE
   v_destino bigint := (p_doc->>'cuenta_destino_id')::bigint;
   v_desc text := trim(p_doc->>'descripcion');
   v_fuente text := trim(p_doc->>'fuente');
-  v_ref text := nullif(trim(p_doc->>'referencia'),'');
+  v_ref text := CASE WHEN fin002b_privado.normalizar(p_doc->>'referencia')<>'' THEN trim(p_doc->>'referencia') END;
   v_medio text := nullif(trim(p_doc->>'medio'),'');
+  v_ubicacion text := nullif(trim(p_doc->>'ubicacion_fuente'),'');
   v_motivo text := CASE WHEN p_id IS NULL THEN 'Digitación documental' ELSE trim(p_motivo) END;
   v_datos jsonb;
   v_contenido jsonb;
@@ -197,26 +257,22 @@ BEGIN
     RAISE EXCEPTION 'La moneda debe coincidir con la cuenta bancaria.';
   END IF;
 
-  v_datos := jsonb_build_object('referencia',v_ref,'medio',v_medio,'evidencia',nullif(trim(p_doc->>'evidencia'),''),
+  IF v_ref IS NULL AND length(fin002b_privado.normalizar(v_ubicacion)) NOT BETWEEN 3 AND 180 THEN
+    RAISE EXCEPTION 'Sin comprobante, indique la ubicación real en la fuente original (página, fila o turno).';
+  END IF;
+  IF length(v_ubicacion)>180 THEN RAISE EXCEPTION 'La ubicación en la fuente admite hasta 180 caracteres.'; END IF;
+  v_datos := jsonb_build_object('referencia',v_ref,'ubicacion_fuente',v_ubicacion,'medio',v_medio,'evidencia',nullif(trim(p_doc->>'evidencia'),''),
     'observaciones',nullif(trim(p_doc->>'observaciones'),''),'subcategoria',nullif(trim(p_doc->>'subcategoria'),''),
     'beneficiario',nullif(trim(p_doc->>'beneficiario'),''),'tipo_respaldo',nullif(trim(p_doc->>'tipo_respaldo'),''),
     'procedencia',nullif(trim(p_doc->>'procedencia'),''),'referencia_bancaria',nullif(trim(p_doc->>'referencia_bancaria'),''),
     'operacion',nullif(trim(p_doc->>'operacion'),''));
   v_contenido := jsonb_build_array(v_tipo,v_fecha,v_periodo,v_importe,v_moneda,v_concepto,v_categoria,
     v_cuenta,v_destino,v_clase,v_desc,v_fuente,v_datos);
-  v_huella := sha256(convert_to(jsonb_build_array(v_tipo,v_fecha,v_moneda,round(v_importe,2),v_cuenta,v_destino,
-    CASE WHEN v_ref IS NOT NULL THEN fin002b_privado.normalizar(v_ref) ELSE fin002b_privado.normalizar(v_desc) END,
-    CASE WHEN v_ref IS NOT NULL AND v_tipo='BANCO' THEN NULL ELSE fin002b_privado.normalizar(v_datos->>'beneficiario') END,
-    CASE WHEN v_ref IS NULL THEN fin002b_privado.normalizar(v_fuente) END,
-    CASE WHEN v_ref IS NULL THEN v_clase END,CASE WHEN v_ref IS NULL THEN v_categoria END)::text,'UTF8'));
-  IF v_tipo='INGRESO' AND (coalesce((p_doc->>'folio_fisico')::boolean,false) OR EXISTS (
-    SELECT FROM fin002b_privado.fuentes('INGRESO',v_fecha,v_fecha,NULL,NULL) f
-    WHERE f.origen='RECIBOS_HISTORICOS' AND v_ref IS NOT NULL AND f.importe=v_importe AND (
-      fin002b_privado.normalizar(f.referencia)=fin002b_privado.normalizar(v_ref)
-      OR (public.fn_rh_extraer_folio_numerico(v_ref) IS NOT NULL
-         AND public.fn_rh_extraer_folio_numerico(v_ref)=public.fn_rh_extraer_folio_numerico(f.referencia))))) THEN
-    RAISE EXCEPTION 'Este folio corresponde al circuito de Recibos Históricos (FIN-002A). Use ese registro.';
-  END IF;
+  v_huella := sha256(convert_to((CASE WHEN v_ref IS NULL THEN
+    jsonb_build_array('UBICACION',v_tipo,fin002b_privado.normalizar(v_fuente),fin002b_privado.normalizar(v_ubicacion))
+    ELSE jsonb_build_array('REFERENCIA',v_tipo,v_fecha,v_moneda,round(v_importe,2),v_cuenta,v_destino,
+      fin002b_privado.normalizar(v_ref), CASE WHEN v_tipo<>'BANCO' THEN fin002b_privado.normalizar(v_datos->>'beneficiario') END)
+    END)::text,'UTF8'));
 
   IF p_id IS NULL THEN
     IF p_solicitud IS NULL THEN RAISE EXCEPTION 'Se requiere una clave de solicitud.'; END IF;
@@ -228,6 +284,17 @@ BEGIN
       END IF;
       RETURN fin002b_privado.visible(v_antes)||jsonb_build_object('idempotente',true);
     END IF;
+  END IF;
+  IF v_tipo='INGRESO' AND (coalesce((p_doc->>'folio_fisico')::boolean,false) OR EXISTS (
+    SELECT FROM fin002b_privado.fuentes('INGRESO',v_fecha,v_fecha,NULL,NULL) f
+    WHERE f.origen='RECIBOS_HISTORICOS' AND v_ref IS NOT NULL AND f.importe=v_importe AND (
+      fin002b_privado.normalizar(f.referencia)=fin002b_privado.normalizar(v_ref)
+      OR (public.fn_rh_extraer_folio_numerico(v_ref) IS NOT NULL
+         AND public.fn_rh_extraer_folio_numerico(v_ref)=public.fn_rh_extraer_folio_numerico(f.referencia))))) THEN
+    RAISE EXCEPTION 'Este folio corresponde al circuito de Recibos Históricos (FIN-002A). Use ese registro.';
+  END IF;
+
+  IF p_id IS NULL THEN
     INSERT INTO fin002b_privado.documentos(tipo,fecha,periodo,importe,moneda,concepto_id,categoria_id,cuenta_id,
       cuenta_destino_id,clasificacion,descripcion,fuente,datos,digitado_por,solicitud,contenido_inicial,huella)
     VALUES(v_tipo,v_fecha,v_periodo,v_importe,v_moneda,v_concepto,v_categoria,v_cuenta,v_destino,v_clase,v_desc,
@@ -246,6 +313,11 @@ BEGIN
       descripcion=v_desc,fuente=v_fuente,datos=v_datos,huella=v_huella,estado='PENDIENTE',contraste=NULL,posible_faltante=false,
       version=v_antes.version+1,actualizado_at=clock_timestamp()
     WHERE id=p_id RETURNING * INTO v_despues;
+  END IF;
+  INSERT INTO fin002b_privado.identidades(huella,documento_id) VALUES(v_huella,v_despues.id)
+    ON CONFLICT (huella) DO NOTHING;
+  IF NOT EXISTS (SELECT FROM fin002b_privado.identidades WHERE huella=v_huella AND documento_id=v_despues.id) THEN
+    RAISE unique_violation;
   END IF;
   INSERT INTO fin002b_privado.versiones(documento_id,version,evento,motivo,actor,antes,despues)
     VALUES(v_despues.id,v_despues.version,CASE WHEN p_id IS NULL THEN 'ALTA' ELSE 'EDICION' END,v_motivo,v_actor,
@@ -280,7 +352,7 @@ BEGIN
   END IF;
   IF p_estado='CONTRASTE' THEN
     SELECT to_jsonb(f) INTO v_contraste
-    FROM fin002b_privado.fuentes(v_antes.tipo,DATE '2026-01-01',DATE '2026-12-31',v_antes.cuenta_id,v_antes.clasificacion) f
+    FROM fin002b_privado.fuentes(v_antes.tipo,DATE '2026-01-01',DATE '2026-12-31',v_antes.cuenta_id,v_antes.clasificacion,p_origen,p_erp_id) f
     WHERE f.origen=p_origen AND f.id=p_erp_id AND NOT f.anulado AND f.moneda=v_antes.moneda;
     IF v_contraste IS NULL THEN RAISE EXCEPTION 'La referencia debe existir, estar vigente y ser compatible.'; END IF;
   END IF;
@@ -334,7 +406,7 @@ DECLARE v_resultado jsonb;
 BEGIN
   IF coalesce(v_rol,'') NOT IN ('Administrador','Caja') THEN RAISE EXCEPTION 'Acceso denegado.' USING ERRCODE='42501'; END IF;
   IF p_desde IS NULL OR p_hasta IS NULL OR p_desde>p_hasta OR p_desde<DATE '2026-01-01' OR p_hasta>DATE '2026-12-31'
-    OR p_limite IS NULL OR p_limite NOT BETWEEN 1 AND 4000 OR p_offset IS NULL OR p_offset NOT BETWEEN 0 AND 1000000 THEN
+    OR p_limite IS NULL OR p_limite NOT BETWEEN 1 AND 1000 OR p_offset IS NULL OR p_offset NOT BETWEEN 0 AND 1000000 THEN
     RAISE EXCEPTION 'Indique un rango de 2026 y una página válida.';
   END IF;
   WITH base AS MATERIALIZED (
@@ -342,20 +414,22 @@ BEGIN
       AND (v_rol='Administrador' OR (d.tipo='INGRESO' AND d.digitado_por=auth.uid()))
       AND (p_tipo IS NULL OR d.tipo=p_tipo) AND (p_estado IS NULL OR d.estado=p_estado)
       AND (nullif(trim(p_busqueda),'') IS NULL OR strpos(lower(d.descripcion),lower(trim(p_busqueda)))>0
-        OR strpos(lower(d.datos->>'referencia'),lower(trim(p_busqueda)))>0 OR d.id::text=trim(p_busqueda))
+        OR strpos(lower(d.datos->>'referencia'),lower(trim(p_busqueda)))>0
+        OR strpos(lower(d.datos->>'ubicacion_fuente'),lower(trim(p_busqueda)))>0 OR d.id::text=trim(p_busqueda))
   ), grupos AS (
-    SELECT tipo,moneda,estado,count(*) AS cantidad,sum(importe) AS importe_documental,
+    SELECT tipo,clasificacion,moneda,estado,count(*) AS cantidad,sum(importe) AS importe_documental,
       coalesce(sum(importe) FILTER(WHERE estado IN ('PENDIENTE','OBSERVADO')),0) AS por_revisar,
       coalesce(sum(importe) FILTER(WHERE posible_faltante),0) AS posibles_faltantes,
       count(*) FILTER(WHERE contraste IS NOT NULL AND importe<>(contraste->>'importe')::numeric) AS contrastes_con_diferencia,
       coalesce(sum(importe) FILTER(WHERE estado='CONTRASTE'),0) AS documental_contrastado
-    FROM base GROUP BY tipo,moneda,estado
+    FROM base GROUP BY tipo,clasificacion,moneda,estado
   ), referencias_erp AS (
-    SELECT DISTINCT ON (contraste->>'origen', contraste->>'id')
-      moneda,contraste->>'origen' AS origen,contraste->>'id' AS id,
-      (contraste->>'importe')::numeric AS importe
-    FROM base WHERE contraste IS NOT NULL
-    ORDER BY contraste->>'origen', contraste->>'id', actualizado_at DESC, id DESC
+    SELECT DISTINCT ON (b.contraste->>'origen', b.contraste->>'id', b.contraste->>'categoria_referencia')
+      b.moneda,b.contraste->>'categoria_referencia' AS categoria_referencia,
+      fin002b_privado.vigencia(b) AS vigencia,
+      (b.contraste->>'importe')::numeric AS importe
+    FROM base b WHERE b.contraste IS NOT NULL
+    ORDER BY b.contraste->>'origen', b.contraste->>'id', b.contraste->>'categoria_referencia', b.actualizado_at DESC, b.id DESC
   ), avance AS (
     SELECT (b.digitado_at AT TIME ZONE 'America/Lima')::date AS dia,
       to_char(b.digitado_at AT TIME ZONE 'America/Lima','YYYY-MM') AS mes,
@@ -366,9 +440,10 @@ BEGIN
     SELECT * FROM base ORDER BY fecha DESC,id DESC LIMIT p_limite OFFSET p_offset
   )
   SELECT jsonb_build_object('total',(SELECT count(*) FROM base),
-    'resumen',coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY tipo,moneda,estado) FROM grupos g),'[]'),
-    'erp',coalesce((SELECT jsonb_agg(to_jsonb(z) ORDER BY z.moneda) FROM (
-      SELECT moneda,count(*) AS operaciones_erp,sum(importe) AS importe_erp FROM referencias_erp GROUP BY moneda) z),'[]'),
+    'resumen',coalesce((SELECT jsonb_agg(to_jsonb(g) ORDER BY tipo,clasificacion,moneda,estado) FROM grupos g),'[]'),
+    'erp',coalesce((SELECT jsonb_agg(to_jsonb(z) ORDER BY z.moneda,z.categoria_referencia,z.vigencia) FROM (
+      SELECT moneda,categoria_referencia,vigencia,count(*) AS operaciones_erp,sum(importe) AS importe_erp
+      FROM referencias_erp GROUP BY moneda,categoria_referencia,vigencia) z),'[]'),
     'avance',coalesce((SELECT jsonb_agg(to_jsonb(a) ORDER BY a.dia,a.operador,a.operador_id,a.tipo,a.estado) FROM avance a),'[]'),
     'items',coalesce((SELECT jsonb_agg(fin002b_privado.visible(p)||jsonb_build_object('coincidencias',
       jsonb_array_length(fin002b_privado.indicios(p.tipo,p.fecha,p.importe,p.moneda,p.datos->>'referencia',p.cuenta_id,p.clasificacion)))

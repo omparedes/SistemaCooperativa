@@ -130,6 +130,10 @@
               </select>
             </label>
             <label>Número o referencia original <input name="referencia" [(ngModel)]="captura.referencia"></label>
+            <label>Ubicación en la fuente original{{ captura.referencia?.trim() ? '' : ' (obligatoria sin comprobante)' }}
+              <input name="ubicacion" [(ngModel)]="captura.ubicacion_fuente" [required]="!captura.referencia?.trim()"
+                     [minlength]="3" maxlength="180" placeholder="Ej. página 3, fila 12">
+            </label>
             <label>Fuente documental <input name="fuente" [(ngModel)]="captura.fuente" required minlength="3" maxlength="220"></label>
             <label>Evidencia disponible <input name="evidencia" [(ngModel)]="captura.evidencia" [required]="!!captura.medio"></label>
             <label class="hd-wide">Descripción <input name="descripcion" [(ngModel)]="captura.descripcion" required minlength="3" maxlength="280"></label>
@@ -164,7 +168,7 @@
               @for (estado of estados; track estado[0]) { <option [value]="estado[0]">{{ estado[1] }}</option> }
             </select>
           </label>
-          <label>Folio, referencia o descripción <input name="busqueda" [(ngModel)]="filtros.busqueda"></label>
+          <label>Folio, referencia, ubicación o descripción <input name="busqueda" [(ngModel)]="filtros.busqueda"></label>
           <button class="hd-primary" type="submit" [disabled]="ocupado()">Consultar</button>
         </form>
       </section>
@@ -177,20 +181,26 @@
             </div>
             <div class="hd-table">
               <table>
-                <thead><tr><th>Tipo</th><th>Estado</th><th>Moneda</th><th>Cantidad</th><th>Importe documental</th><th>Documental contrastado</th><th>Pendiente de revisión</th><th>Posible faltante marcado</th><th>Contrastes con diferencias</th></tr></thead>
+                <thead><tr><th>Tipo</th><th>Naturaleza documental</th><th>Estado</th><th>Moneda</th><th>Cantidad</th><th>Importe documental</th><th>Documental contrastado</th><th>Pendiente de revisión</th><th>Posible faltante marcado</th><th>Contrastes con diferencias</th></tr></thead>
                 <tbody>
-                  @for (r of datos.resumen; track r.tipo + r.moneda + r.estado) {
-                    <tr><td>{{ r.tipo }}</td><td>{{ nombresEstado[r.estado] }}</td><td>{{ r.moneda }}</td>
+                  @for (r of datos.resumen; track r.tipo + r.clasificacion + r.moneda + r.estado) {
+                    <tr><td>{{ r.tipo }}</td><td>{{ etiquetaClase(r.clasificacion) }}</td><td>{{ nombresEstado[r.estado] }}</td><td>{{ r.moneda }}</td>
                       <td>{{ r.cantidad }}</td><td>{{ r.importe_documental | number:'1.2-2' }}</td>
                       <td>{{ r.documental_contrastado | number:'1.2-2' }}</td><td>{{ r.por_revisar | number:'1.2-2' }}</td>
                       <td>{{ r.posibles_faltantes | number:'1.2-2' }}</td><td>{{ r.contrastes_con_diferencia }}</td></tr>
-                  } @empty { <tr><td colspan="9">Sin documentos en este alcance.</td></tr> }
+                  } @empty { <tr><td colspan="10">Sin documentos en este alcance.</td></tr> }
                 </tbody>
               </table>
             </div>
-            @for (r of datos.erp; track r.moneda) {
-              <p>Importe de operaciones referenciadas en ERP, sin repetir referencias:
-                <strong>{{ r.moneda }} {{ r.importe_erp | number:'1.2-2' }}</strong> ({{ r.operaciones_erp }} operaciones).</p>
+            @if (datos.erp.length) {
+              <h3>Referencias contrastadas, sin repetir referencias</h3>
+              <p>Importes observados en el contraste. Cada categoría y vigencia se presenta por separado.</p>
+              <ul class="hd-ledger">
+                @for (r of datos.erp; track r.moneda + r.categoria_referencia + r.vigencia) {
+                  <li><span>{{ nombresReferencia[r.categoria_referencia] }} · {{ estadosReferencia[r.vigencia] }}</span>
+                    <strong>{{ r.moneda }} {{ r.importe_erp | number:'1.2-2' }} ({{ r.operaciones_erp }})</strong></li>
+                }
+              </ul>
             }
             @if (comparacionDisponible()) {
               <div class="hd-grid hd-filter">
@@ -248,7 +258,7 @@
       <section class="hd-card hd-detail">
         <div class="hd-card-title">
           <div><h2>Documento #{{ detalle.documento.id }} · {{ detalle.documento.descripcion }}</h2>
-            <p>{{ detalle.documento.tipo }} · {{ detalle.documento.clasificacion }} · {{ nombresEstado[detalle.documento.estado] }} @if (detalle.documento.posible_faltante) { · Posible faltante para Contabilidad }</p></div>
+            <p>{{ detalle.documento.tipo }} · {{ etiquetaClase(detalle.documento.clasificacion) }} · {{ nombresEstado[detalle.documento.estado] }} @if (detalle.documento.posible_faltante) { · Posible faltante para Contabilidad }</p></div>
           <div class="hd-tabs">
             @if (catalogo.habilitado && detalle.documento.estado !== 'ANULADO' && (esAdmin() || detalle.documento.estado !== 'CONTRASTE')) {
               <button type="button" (click)="editar(detalle.documento)">Editar</button>
@@ -262,12 +272,20 @@
           <div><dt>Fecha efectiva / período</dt><dd>{{ detalle.documento.fecha }} · {{ detalle.documento.periodo | slice:0:7 }}</dd></div>
           <div><dt>Digitado por</dt><dd>{{ detalle.documento.operador }} · {{ detalle.documento.digitado_at | date:'short':'-0500' }}</dd></div>
           <div><dt>Fuente y evidencia</dt><dd>{{ detalle.documento.fuente }} · {{ detalle.documento.datos.evidencia ?? 'Sin evidencia adicional' }}</dd></div>
+          @if (detalle.documento.datos.ubicacion_fuente) {
+            <div><dt>Ubicación en la fuente</dt><dd>{{ detalle.documento.datos.ubicacion_fuente }}</dd></div>
+          }
           <div><dt>Observaciones</dt><dd>{{ detalle.documento.datos.observaciones ?? '—' }}</dd></div>
           @if (detalle.documento.cuenta) {
             <div><dt>Cuenta bancaria</dt><dd>{{ detalle.documento.cuenta }}{{ detalle.documento.cuenta_destino ? ' → ' + detalle.documento.cuenta_destino : '' }}</dd></div>
           }
           @if (detalle.documento.contraste; as enlace) {
-            <div><dt>Operación ERP contrastada</dt><dd>{{ enlace.origen }} #{{ enlace.id }} · {{ enlace.moneda }} {{ enlace.importe | number:'1.2-2' }}</dd></div>
+            <div><dt>{{ nombresReferencia[enlace.categoria_referencia] }}</dt>
+              <dd>{{ enlace.origen }} #{{ enlace.id }} · {{ enlace.moneda }} {{ enlace.importe | number:'1.2-2' }}
+                <small> (importe observado al contrastar)</small></dd></div>
+            @if (detalle.documento.vigencia_contraste; as vigencia) {
+              <div><dt>Vigencia actual</dt><dd [class.hd-note]="vigencia !== 'VIGENTE'">{{ estadosReferencia[vigencia] }}</dd></div>
+            }
             <div><dt>Diferencia de importes por explicar</dt><dd>{{ detalle.documento.importe - enlace.importe | number:'1.2-2' }}</dd></div>
           }
         </dl>
@@ -278,7 +296,9 @@
             <li>
               <span><strong>{{ r.origen }} #{{ r.id }}</strong> · {{ r.fecha }} · {{ r.moneda }} {{ r.importe | number:'1.2-2' }}
                 · {{ nivelesCoincidencia[r.coincidencia ?? 'FECHA_E_IMPORTE'] }}
-                @if (r.referencia) { · {{ r.referencia }} } @if (r.anulado) { · Anulado }</span>
+                · {{ nombresReferencia[r.categoria_referencia] }} · {{ r.naturaleza }}
+                @if (r.saldo_aplicado !== null) { · Saldo aplicado {{ r.saldo_aplicado | number:'1.2-2' }} }
+                @if (r.referencia) { · {{ r.referencia }} } @if (r.referencia_alterna) { · Ref. {{ r.referencia_alterna }} } @if (r.anulado) { · Anulado }</span>
               @if (esAdmin() && catalogo.habilitado && !r.anulado && detalle.documento.estado !== 'ANULADO') {
                 <button class="hd-secondary" type="button" (click)="seleccionarReferencia(r)">Seleccionar</button>
               }
@@ -302,6 +322,7 @@
                   <select name="origenManual" [(ngModel)]="origenManual">
                     <option value="">Seleccione el origen</option><option value="INGRESOS_INTERNOS">Caja Rápida</option>
                     <option value="GASTOS">Gastos</option><option value="BANCO">Bancos</option><option value="RECIBOS_HISTORICOS">Recibos Históricos</option>
+                    <option value="PAGOS_RIB">Pagos RIB</option><option value="ABONOS_TARJETA">Abonos de tarjetas</option>
                   </select>
                 </label>
                 <label>ID en ERP <input name="idManual" type="number" min="1" [(ngModel)]="idManual"></label>

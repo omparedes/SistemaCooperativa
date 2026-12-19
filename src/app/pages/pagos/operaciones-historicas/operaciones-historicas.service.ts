@@ -7,6 +7,7 @@ export type Moneda = 'PEN' | 'USD';
 
 export interface DatosDocumento {
   referencia: string | null;
+  ubicacion_fuente: string | null;
   medio: string | null;
   evidencia: string | null;
   observaciones: string | null;
@@ -34,6 +35,11 @@ export interface Captura extends DatosDocumento {
   folio_fisico: boolean;
 }
 
+export type CategoriaReferencia = 'OPERACION_FINANCIERA' | 'DOCUMENTO_HISTORICO' | 'REGULARIZACION_INFORMATIVA'
+  | 'TRASLADO_INTERNO' | 'RECAUDACION_DEPOSITADA' | 'MOVIMIENTO_BANCARIO' | 'APLICACION_SALDO'
+  | 'SIN_ENTRADA_MONETARIA' | 'ABONO_TARJETA';
+export type Vigencia = 'VIGENTE' | 'MODIFICADA' | 'ANULADA' | 'NO_DISPONIBLE';
+
 export interface ReferenciaErp {
   origen: string;
   id: number;
@@ -43,6 +49,10 @@ export interface ReferenciaErp {
   referencia: string | null;
   descripcion: string | null;
   anulado: boolean;
+  categoria_referencia: CategoriaReferencia;
+  naturaleza: string;
+  referencia_alterna?: string | null;
+  saldo_aplicado: number | null;
   coincidencia?: 'REFERENCIA' | 'REFERENCIA_FECHA_IMPORTE' | 'FECHA_E_IMPORTE';
 }
 
@@ -58,6 +68,7 @@ export interface Documento extends Omit<Captura, keyof DatosDocumento | 'folio_f
   cuenta: string | null;
   cuenta_destino: string | null;
   contraste: ReferenciaErp | null;
+  vigencia_contraste: Vigencia | null;
   posible_faltante: boolean;
   datos: DatosDocumento;
   coincidencias?: number;
@@ -83,10 +94,11 @@ export interface Filtros {
 export interface Resultado {
   total: number;
   items: Documento[];
-  resumen: Array<{ tipo: Tipo; moneda: Moneda; estado: Estado; cantidad: number;
+  resumen: Array<{ tipo: Tipo; clasificacion: string; moneda: Moneda; estado: Estado; cantidad: number;
     importe_documental: number; por_revisar: number; documental_contrastado: number;
     posibles_faltantes: number; contrastes_con_diferencia: number }>;
-  erp: Array<{ moneda: Moneda; operaciones_erp: number; importe_erp: number }>;
+  erp: Array<{ moneda: Moneda; operaciones_erp: number; importe_erp: number;
+    categoria_referencia: CategoriaReferencia; vigencia: Vigencia }>;
   avance: Array<{ dia: string; mes: string; operador_id: string; operador: string; tipo: Tipo; estado: Estado; cantidad: number }>;
 }
 

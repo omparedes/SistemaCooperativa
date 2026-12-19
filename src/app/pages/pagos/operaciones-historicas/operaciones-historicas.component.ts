@@ -4,7 +4,7 @@ import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import * as XLSX from 'xlsx';
 import { Captura, Catalogos, Detalle, Documento, Estado, Filtros, Moneda, OperacionesHistoricasService,
-  ReferenciaErp, Resultado, Tipo } from './operaciones-historicas.service';
+  ReferenciaErp, Resultado, Tipo, CategoriaReferencia, Vigencia } from './operaciones-historicas.service';
 
 export const TIPOS: ReadonlyArray<{ id: Tipo; nombre: string }> = [
   { id: 'INGRESO', nombre: 'Otros ingresos' }, { id: 'EGRESO', nombre: 'Egresos' }, { id: 'BANCO', nombre: 'Bancos' },
@@ -35,7 +35,7 @@ function capturaVacia(tipo: Tipo = 'INGRESO'): Captura {
     tipo, fecha: '', periodo: '', importe: null, moneda: 'PEN', concepto_id: null, categoria_id: null,
     cuenta_id: null, cuenta_destino_id: null,
     clasificacion: tipo === 'BANCO' ? 'POR_IDENTIFICAR' : tipo === 'INGRESO' ? 'PARQUEO' : 'GASTO_DOCUMENTAL',
-    descripcion: '', fuente: '', referencia: null, medio: null, evidencia: null, observaciones: null,
+    descripcion: '', fuente: '', referencia: null, ubicacion_fuente: null, medio: null, evidencia: null, observaciones: null,
     subcategoria: null, beneficiario: null, tipo_respaldo: null, procedencia: null,
     referencia_bancaria: null, operacion: null, folio_fisico: false,
   };
@@ -66,6 +66,17 @@ export class OperacionesHistoricasComponent implements OnInit {
   readonly clasesIngreso = CLASES_INGRESO;
   readonly clasesBanco = CLASES_BANCO;
   readonly operaciones = OPERACIONES;
+  readonly nombresReferencia: Record<CategoriaReferencia, string> = {
+    OPERACION_FINANCIERA: 'Operación financiera registrada', DOCUMENTO_HISTORICO: 'Documento histórico',
+    REGULARIZACION_INFORMATIVA: 'Regularización informativa de tarjetas', TRASLADO_INTERNO: 'Traslado interno',
+    RECAUDACION_DEPOSITADA: 'Depósito de recaudación previa', MOVIMIENTO_BANCARIO: 'Movimiento bancario',
+    APLICACION_SALDO: 'Aplicación de saldo a favor', SIN_ENTRADA_MONETARIA: 'Sin entrada monetaria',
+    ABONO_TARJETA: 'Abono previo de tarjeta',
+  };
+  readonly estadosReferencia: Record<Vigencia, string> = {
+    VIGENTE: 'Sin cambios observados', MODIFICADA: 'Modificada tras el contraste',
+    ANULADA: 'Anulada tras el contraste', NO_DISPONIBLE: 'Referencia no disponible',
+  };
   readonly nivelesCoincidencia = {
     REFERENCIA: 'Referencia coincidente',
     REFERENCIA_FECHA_IMPORTE: 'Referencia, fecha e importe coincidentes',
@@ -214,9 +225,9 @@ export class OperacionesHistoricasComponent implements OnInit {
 
   async exportar(): Promise<void> {
     await this.ejecutar(async () => {
-      const datos = await this.service.listar(this.filtrosActivos, 4000);
+      const datos = await this.service.listar(this.filtrosActivos, 1000);
       if (datos.total > datos.items.length) {
-        throw new Error('Acote el período a un máximo de 4000 documentos por archivo.');
+        throw new Error('Acote el período a un máximo de 1000 documentos por archivo.');
       }
       XLSX.writeFile(this.libro(datos), 'Operaciones_documentales_2026.xlsx');
     });
@@ -227,9 +238,12 @@ export class OperacionesHistoricasComponent implements OnInit {
     for (const { id, nombre } of TIPOS) {
       const filas = datos.items.filter(doc => doc.tipo === id).map(doc => ({
         Folio: doc.id, 'Fecha efectiva': doc.fecha, 'Mes asociado': doc.periodo, Digitado: doc.digitado_at,
-        Responsable: doc.operador, Naturaleza: doc.clasificacion, Estado: ESTADOS[doc.estado],
+        Responsable: doc.operador, Naturaleza: this.etiquetaClase(doc.clasificacion), Estado: ESTADOS[doc.estado],
         Moneda: doc.moneda, 'Importe documental': doc.importe, 'Referencia ERP': doc.contraste?.id ?? null,
-        'Origen ERP': doc.contraste?.origen ?? null, 'Importe registrado en ERP': doc.contraste?.importe ?? null,
+        'Origen ERP': doc.contraste?.origen ?? null, 'Categoría de referencia': doc.contraste ? this.nombresReferencia[doc.contraste.categoria_referencia] : null,
+        'Importe del snapshot referencial': doc.contraste?.importe ?? null,
+        'Vigencia de la referencia': doc.vigencia_contraste ? this.estadosReferencia[doc.vigencia_contraste] : null,
+        'Saldo aplicado según ERP': doc.contraste?.saldo_aplicado ?? null,
         'Posible faltante': doc.posible_faltante ? 'Sí' : 'No',
         'Diferencia por explicar': doc.contraste ? Number((doc.importe - doc.contraste.importe).toFixed(2)) : null,
         Concepto: doc.concepto, Categoría: doc.categoria, Cuenta: doc.cuenta, 'Cuenta destino': doc.cuenta_destino,
@@ -237,8 +251,11 @@ export class OperacionesHistoricasComponent implements OnInit {
       }));
       XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(filas), nombre);
     }
-    XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(datos.resumen), 'Resumen documental');
-    XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(datos.erp), 'ERP sin repetir referencias');
+    XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(datos.resumen.map(r => ({ ...r, clasificacion: this.etiquetaClase(r.clasificacion) }))), 'Resumen documental');
+    XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(datos.erp.map(r => ({
+      Moneda: r.moneda, Categoría: this.nombresReferencia[r.categoria_referencia], Estado: this.estadosReferencia[r.vigencia],
+      Referencias: r.operaciones_erp, 'Importe del snapshot referencial': r.importe_erp,
+    }))), 'Referencias sin repetir');
     XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(datos.avance), 'Avance diario');
     XLSX.utils.book_append_sheet(libro, XLSX.utils.json_to_sheet(this.avanceMensual(datos.avance)), 'Avance mensual');
     if (this.comparacionDisponible() && (this.meta !== null || this.cierre !== null)) {
@@ -264,6 +281,11 @@ export class OperacionesHistoricasComponent implements OnInit {
     const filas = this.resultado()?.resumen.filter(r => r.moneda === this.monedaComparacion && r.estado !== 'ANULADO') ?? [];
     return filas.reduce((a, r) => ({ cantidad: a.cantidad + r.cantidad, importe: a.importe + r.importe_documental }),
       { cantidad: 0, importe: 0 });
+  }
+
+  etiquetaClase(clase: string): string {
+    if (clase === 'GASTO_DOCUMENTAL') return 'Gasto documental';
+    return [...CLASES_INGRESO, ...CLASES_BANCO].find(c => c.id === clase)?.nombre ?? clase;
   }
 
   avanceMensual(filas: Resultado['avance']): Resultado['avance'] {

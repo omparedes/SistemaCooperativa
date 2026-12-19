@@ -17,8 +17,8 @@ function crear(p: Captura): Documento {
     periodo: p.periodo + '-01', version: 1, operador: 'Digitadora de prueba', digitado_at: '2026-02-05T13:00:00-05:00',
     concepto: p.tipo === 'INGRESO' ? 'Parqueo' : null, categoria: p.tipo === 'EGRESO' ? 'Servicios generales' : null,
     cuenta: p.tipo === 'BANCO' ? 'Banco sintético · 0012' : null,
-    cuenta_destino: p.tipo === 'BANCO' ? 'Banco sintético · 0038' : null, contraste: null,
-    datos: { referencia: p.referencia, medio: p.medio, evidencia: p.evidencia, observaciones: p.observaciones,
+    cuenta_destino: p.tipo === 'BANCO' ? 'Banco sintético · 0038' : null, contraste: null, vigencia_contraste: null,
+    datos: { referencia: p.referencia, ubicacion_fuente: p.ubicacion_fuente, medio: p.medio, evidencia: p.evidencia, observaciones: p.observaciones,
       subcategoria: p.subcategoria, beneficiario: p.beneficiario, tipo_respaldo: p.tipo_respaldo,
       procedencia: p.procedencia, referencia_bancaria: p.referencia_bancaria, operacion: p.operacion },
     posible_faltante: false, coincidencias: p.tipo === 'INGRESO' ? 1 : 0,
@@ -28,18 +28,20 @@ function crear(p: Captura): Documento {
 function resultado(): Resultado {
   return {
     total: filas.length, items: filas,
-    resumen: filas.map(r => ({ tipo: r.tipo, moneda: r.moneda, estado: r.estado, cantidad: 1,
+    resumen: filas.map(r => ({ tipo: r.tipo, clasificacion: r.clasificacion, moneda: r.moneda, estado: r.estado, cantidad: 1,
       importe_documental: r.importe, por_revisar: r.estado === 'CONTRASTE' ? 0 : r.importe,
       posibles_faltantes: r.posible_faltante ? r.importe : 0, contrastes_con_diferencia: r.contraste ? 1 : 0,
       documental_contrastado: r.contraste ? r.importe : 0 })),
-    erp: filas.some(r => r.contraste) ? [{ moneda: 'PEN', importe_erp: 122, operaciones_erp: 1 }] : [],
+    erp: filas.some(r => r.contraste) ? [{ moneda: 'PEN', importe_erp: 122, operaciones_erp: 1,
+      categoria_referencia: 'OPERACION_FINANCIERA', vigencia: 'MODIFICADA' }] : [],
     avance: filas.map(r => ({ dia: '2026-02-05', mes: '2026-02', operador: r.operador,
       operador_id: 'sintetico-1', tipo: r.tipo, estado: r.estado, cantidad: 1 })),
   };
 }
 
 const indicio = { id: 500, origen: 'INGRESOS_INTERNOS', fecha: '2026-02-04', importe: 122, moneda: 'PEN' as const,
-  referencia: null, descripcion: 'Parqueo sintético', anulado: false, coincidencia: 'FECHA_E_IMPORTE' as const };
+  referencia: null, categoria_referencia: 'OPERACION_FINANCIERA' as const,
+  naturaleza: 'Importe operativo observado', saldo_aplicado: null, descripcion: 'Parqueo sintético', anulado: false, coincidencia: 'FECHA_E_IMPORTE' as const };
 
 describe('FIN-002B Operaciones históricas', () => {
   beforeEach(() => filas.splice(0));
@@ -61,7 +63,8 @@ describe('FIN-002B Operaciones históricas', () => {
         }] };
       },
       revisar: async (d: Documento, estado: Estado) => {
-        const siguiente = { ...d, estado, version: d.version + 1, contraste: estado === 'CONTRASTE' ? indicio : null };
+        const siguiente = { ...d, estado, version: d.version + 1, contraste: estado === 'CONTRASTE' ? indicio : null,
+          vigencia_contraste: estado === 'CONTRASTE' ? 'MODIFICADA' as const : null };
         filas[filas.findIndex(f => f.id === d.id)] = siguiente;
         return siguiente;
       },
@@ -133,6 +136,7 @@ describe('FIN-002B Operaciones históricas', () => {
     escribir('importe','80');
     escribir('beneficiario','Proveedor de prueba');
     escribir('fuente','Comprobante sintético');
+    escribir('ubicacion','Página 2, fila 7');
     escribir('descripcion','Material de limpieza');
     await actualizar();
     await foto('05_captura_egreso');
@@ -152,6 +156,7 @@ describe('FIN-002B Operaciones históricas', () => {
     escribir('fecha','2026-02-06');
     escribir('importe','300');
     escribir('fuente','Estado de cuenta de prueba');
+    escribir('ubicacion','Página 2, línea 9');
     escribir('descripcion','Traslado entre cuentas de la cooperativa');
     await actualizar();
     await foto('03_captura_traslado');
@@ -161,15 +166,17 @@ describe('FIN-002B Operaciones históricas', () => {
     click('Avance y reportes');
     await actualizar();
     expect(root.textContent).toContain('Importes documentales');
-    expect(root.textContent).toContain('ERP, sin repetir referencias');
+    expect(root.textContent).toContain('sin repetir referencias');
+    expect(root.textContent).toContain('Modificada tras el contraste');
     await foto('04_avance_reporte');
     const libro = f.componentInstance.libro(resultado());
     expect(libro.SheetNames).toContain('Bancos');
     expect(XLSX.utils.sheet_to_json(libro.Sheets['Otros ingresos'])).toEqual([
-      jasmine.objectContaining({ 'Importe documental': 125.5, 'Importe registrado en ERP': 122, 'Diferencia por explicar': 3.5 }),
+      jasmine.objectContaining({ 'Importe documental': 125.5, 'Importe del snapshot referencial': 122,
+        'Vigencia de la referencia': 'Modificada tras el contraste', 'Diferencia por explicar': 3.5 }),
     ]);
     expect(XLSX.utils.sheet_to_json(libro.Sheets['Bancos'])).toEqual([
-      jasmine.objectContaining({ Naturaleza: 'TRASLADO_INTERNO', 'Importe documental': 300 }),
+      jasmine.objectContaining({ Naturaleza: 'Traslado entre cuentas propias', 'Importe documental': 300 }),
     ]);
   }, 25_000);
 
