@@ -2,6 +2,8 @@ import { Component, computed, inject, OnInit, signal, ChangeDetectionStrategy } 
 import { NgClass } from '@angular/common';
 import { AuthService } from '../../core/services/auth.service';
 import { PdfGeneratorService } from '../../core/services/pdf-generator.service';
+import { BovedaService, EstadoCaja, indicadoresCaja } from '../pagos/boveda/boveda.service';
+import { hoyLimaISO } from '../../shared/utils/fecha-lima.util';
 import {
   ArqueoResumen,
   ReportesService,
@@ -12,14 +14,6 @@ type AjusteTipo = 'FALTANTE' | 'SOBRANTE';
 // ---------------------------------------------------------------------------
 // Helpers de formato
 // ---------------------------------------------------------------------------
-function hoyISO(): string {
-  const d = new Date();
-  const y = d.getFullYear();
-  const m = String(d.getMonth() + 1).padStart(2, '0');
-  const dd = String(d.getDate()).padStart(2, '0');
-  return `${y}-${m}-${dd}`;
-}
-
 function formatHora(iso: string): string {
   const d = new Date(iso);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
@@ -135,6 +129,32 @@ function fmtFechaCorta(yyyymmdd: string): string {
         </div>
       }
 
+      @if (caja() || errorCaja()) {
+        <section aria-labelledby="titulo-arqueo-servidor"
+          class="mb-6 rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-800">
+          <header class="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="titulo-arqueo-servidor" class="font-semibold text-gray-900 dark:text-white">Arqueo de Caja · fuente del servidor (PEN)</h2>
+            @if (caja()) {
+              <button type="button" (click)="exportarCaja()"
+                class="rounded border border-gray-300 px-3 py-1.5 text-sm dark:border-gray-600 dark:text-white">Exportar arqueo a Excel</button>
+            }
+          </header>
+          @if (errorCaja()) { <p role="alert" class="mt-2 text-sm text-red-700 dark:text-red-400">{{ errorCaja() }}</p> }
+          @if (caja(); as c) {
+            <p class="mt-2 text-sm text-gray-700 dark:text-gray-300">Caja global · {{ c.apertura_confirmada ? 'Apertura confirmada' : 'Apertura pendiente' }}
+              · {{ c.indeterminados }} operaciones con medio sin determinar</p>
+            <dl class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+              @for (fila of indicadoresCaja(c); track fila.etiqueta) {
+                <div><dt class="text-xs text-gray-600 dark:text-gray-400">{{ fila.etiqueta }}</dt>
+                  <dd class="font-semibold text-gray-900 dark:text-white">{{ fila.valor === null ? 'Indeterminado' : fmtSoles(fila.valor) }}</dd>
+                </div>
+              }
+            </dl>
+            <p class="mt-3 text-xs text-gray-600 dark:text-gray-400">El informe de cobros y egresos que sigue conserva el cálculo estimado anterior.</p>
+          }
+        </section>
+      }
+
       <!-- ── Skeleton ──────────────────────────────────────────────────── -->
       @if (cargando() && !resumen()) {
         <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-5 mb-6">
@@ -179,7 +199,7 @@ function fmtFechaCorta(yyyymmdd: string): string {
                 }
               </div>
             </div>
-            @if (auth.esAdmin()) {
+            @if (auth.esAdmin() && !caja() && !errorCaja()) {
               <button
                 (click)="abrirEdicionApertura()"
                 class="flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition"
@@ -243,11 +263,11 @@ function fmtFechaCorta(yyyymmdd: string): string {
             </p>
           </div>
 
-          <!-- Efectivo Físico Real en Gaveta -->
+          <!-- Estimación de gaveta del informe anterior -->
           <div class="rounded-2xl border border-green-200 bg-green-50 p-5 shadow-sm dark:border-green-800 dark:bg-green-900/20">
             <div class="flex items-start justify-between">
               <div>
-                <p class="text-xs font-medium uppercase tracking-wider text-green-600 dark:text-green-400">Efectivo en Gaveta</p>
+                <p class="text-xs font-medium uppercase tracking-wider text-green-600 dark:text-green-400">Efectivo estimado</p>
                 <p class="mt-2 text-2xl font-bold text-green-700 dark:text-green-300">{{ fmtSoles(r.efectivo_fisico_caja) }}</p>
               </div>
               <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-green-100 dark:bg-green-900/40">
@@ -561,7 +581,7 @@ function fmtFechaCorta(yyyymmdd: string): string {
               </div>
               <!-- Desglose efectivo físico en gaveta -->
               <div class="border-t border-gray-100 pt-4 dark:border-gray-700 space-y-1.5">
-                <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-2">Cálculo Efectivo Físico</p>
+                <p class="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500 mb-2">Cálculo estimado de la gaveta</p>
                 @if (r.apertura_monto > 0) {
                   <div class="flex justify-between text-sm">
                     <span class="text-emerald-600 dark:text-emerald-400">(+) Apertura</span>
@@ -1469,14 +1489,19 @@ export class ArqueoCajaComponent implements OnInit {
   protected readonly auth = inject(AuthService);
   private readonly reportesSvc = inject(ReportesService);
   private readonly pdfSvc      = inject(PdfGeneratorService);
+  private readonly bovedaSvc   = inject(BovedaService);
 
   protected readonly fmtSoles         = fmtSoles;
   protected readonly fmtFechaCorta    = fmtFechaCorta;
   protected readonly formatHora       = formatHora;
   protected readonly formatFechaLarga = formatFechaLarga;
-  protected readonly hoy              = hoyISO();
+  protected readonly hoy              = hoyLimaISO();
+  protected readonly indicadoresCaja = indicadoresCaja;
 
-  readonly fecha        = signal(hoyISO());
+  readonly fecha        = signal(hoyLimaISO());
+  readonly caja         = signal<EstadoCaja | null>(null);
+  readonly errorCaja    = signal<string | null>(null);
+  private carga = 0;
   readonly soloMiCajero = signal(!this.auth.esAdmin());
   readonly cargando     = signal(false);
   readonly error        = signal<string | null>(null);
@@ -1519,6 +1544,7 @@ export class ArqueoCajaComponent implements OnInit {
   }
 
   abrirEdicionApertura(): void {
+    if (this.caja() || this.errorCaja()) return;
     this.montoAperturaInput.set(String(this.resumen()?.apertura_monto ?? 0));
     this.errorApertura.set(null);
     this.editandoApertura.set(true);
@@ -1530,6 +1556,7 @@ export class ArqueoCajaComponent implements OnInit {
   }
 
   async guardarApertura(): Promise<void> {
+    if (this.caja() || this.errorCaja()) return;
     const monto = parseFloat(this.montoAperturaInput());
     if (isNaN(monto) || monto < 0) {
       this.errorApertura.set('Ingresa un monto válido (≥ 0).');
@@ -1596,18 +1623,42 @@ export class ArqueoCajaComponent implements OnInit {
   }
 
   async cargar(): Promise<void> {
+    const carga = ++this.carga;
+    const fecha = this.fecha();
     this.cargando.set(true);
     this.error.set(null);
+    this.caja.set(null);
+    this.errorCaja.set(null);
     try {
-      const r = await this.reportesSvc.cargarArqueo(
-        this.fecha(),
-        this.soloMiCajero(),
-      );
-      this.resumen.set(r);
-    } catch (e: unknown) {
-      this.error.set(e instanceof Error ? e.message : 'Error al cargar el arqueo');
+      const [informe, caja] = await Promise.allSettled([
+        this.reportesSvc.cargarArqueo(fecha, this.soloMiCajero()),
+        this.auth.esCaja() ? this.bovedaSvc.estadoCaja('PEN', fecha) : Promise.resolve(null),
+      ]);
+      if (carga !== this.carga) return;
+      if (informe.status === 'fulfilled') this.resumen.set(informe.value);
+      else this.error.set(informe.reason instanceof Error ? informe.reason.message : 'Error al cargar el arqueo');
+      if (caja.status === 'fulfilled') this.caja.set(caja.value?.fuente_preparada ? caja.value : null);
+      else this.errorCaja.set('No se pudo consultar el disponible de Caja en el servidor.');
     } finally {
-      this.cargando.set(false);
+      if (carga === this.carga) this.cargando.set(false);
+    }
+  }
+
+  async exportarCaja(): Promise<void> {
+    const caja = this.caja();
+    if (!caja) return;
+    try {
+      const xlsx = await import('xlsx');
+      const libro = xlsx.utils.book_new();
+      const filas = indicadoresCaja(caja).map(f => ({
+        Fecha: caja.fecha, Moneda: caja.moneda, Indicador: f.etiqueta, Importe: f.valor ?? 'Indeterminado',
+      }));
+      filas.push({ Fecha: caja.fecha, Moneda: caja.moneda,
+        Indicador: 'Operaciones con medio sin determinar', Importe: caja.indeterminados });
+      xlsx.utils.book_append_sheet(libro, xlsx.utils.json_to_sheet(filas), 'Arqueo Caja');
+      xlsx.writeFile(libro, `Arqueo-Caja-${caja.fecha}.xlsx`);
+    } catch (e: unknown) {
+      this.errorCaja.set(e instanceof Error ? e.message : 'No se pudo exportar el arqueo.');
     }
   }
 
@@ -1635,7 +1686,7 @@ export class ArqueoCajaComponent implements OnInit {
 
     this.generandoPdf.set(true);
     try {
-      await this.pdfSvc.generarArqueoYAbrir(r, cajero);
+      await this.pdfSvc.generarArqueoYAbrir(r, cajero, this.caja());
     } catch (e: unknown) {
       this.error.set(`Error al generar PDF: ${e instanceof Error ? e.message : 'error desconocido'}`);
     } finally {

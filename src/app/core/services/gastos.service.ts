@@ -1,6 +1,7 @@
 import { inject, Injectable, signal } from '@angular/core';
 import { RealtimeChannel } from '@supabase/supabase-js';
 import { SUPABASE_CLIENT } from './supabase.client';
+import { CapacidadesSistemaService } from './capacidades-sistema.service';
 import {
   CategoriaGasto,
   Gasto,
@@ -10,6 +11,9 @@ import {
 @Injectable({ providedIn: 'root' })
 export class GastosService {
   private readonly db = inject(SUPABASE_CLIENT);
+  private readonly capacidades = inject(CapacidadesSistemaService);
+  private readonly _medioMaterial = signal(false);
+  readonly medioMaterial = this._medioMaterial.asReadonly();
 
   private readonly _gastos = signal<Gasto[]>([]);
   private readonly _categorias = signal<CategoriaGasto[]>([]);
@@ -27,9 +31,13 @@ export class GastosService {
     this._loading.set(true);
     this._error.set(null);
     try {
+      const caps = await this.capacidades.cargar().catch(() => null);
+      const medioMaterial = caps?.caja_transaccional === true;
+      this._medioMaterial.set(medioMaterial);
+      const campos = 'id, categoria_gasto_id, fecha, monto, descripcion, comprobante_ref, responsable, created_at, updated_at, created_by, deleted_at, anulado_por, motivo_anulacion';
       const [gastosRes, catsRes] = await Promise.all([
         this.db.from('gastos')
-          .select('id, categoria_gasto_id, fecha, monto, descripcion, comprobante_ref, responsable, created_at, updated_at, created_by, deleted_at, anulado_por, motivo_anulacion')
+          .select(medioMaterial ? campos + ', medio_pago' : campos)
           .is('deleted_at', null)
           .order('fecha', { ascending: false })
           .limit(500),
@@ -42,7 +50,7 @@ export class GastosService {
       if (gastosRes.error) throw new Error(gastosRes.error.message);
       if (catsRes.error) throw new Error(catsRes.error.message);
 
-      this._gastos.set((gastosRes.data ?? []) as Gasto[]);
+      this._gastos.set((gastosRes.data ?? []) as unknown as Gasto[]);
       this._categorias.set((catsRes.data ?? []) as CategoriaGasto[]);
     } catch (e: unknown) {
       this._error.set(e instanceof Error ? e.message : 'Error desconocido al cargar');

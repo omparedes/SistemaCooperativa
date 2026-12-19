@@ -75,6 +75,20 @@ import { CategoriaGasto, Gasto, GastoInput, gastoInputVacio } from './gasto.mode
               (ngModelChange)="actualizar('comprobante_ref', $event || null)"
               class="w-full border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-white rounded-lg px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-500" />
           </div>
+          @if (medioMaterial) {
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300">Medio de pago
+              <select name="medioGasto" [ngModel]="modelo().medio_pago ?? 'SIN_DETERMINAR'"
+                (ngModelChange)="actualizar('medio_pago', $event)"
+                [disabled]="esEdicion()"
+                class="block mt-1 w-full border rounded-lg px-3 py-2 bg-white dark:bg-gray-900 dark:text-white dark:border-gray-600">
+                <option value="SIN_DETERMINAR">Sin determinar</option><option value="EFECTIVO">Efectivo</option>
+                <option value="TRANSFERENCIA">Transferencia bancaria</option><option value="OTRO">Otro medio</option>
+              </select>
+            </label>
+            @if (esEdicion()) {
+              <p class="text-sm text-gray-600 dark:text-gray-400">Use la clasificación con evidencia en Bóveda para confirmar o corregir el medio.</p>
+            }
+          }
 
           @if (errorValidacion()) {
             <p class="text-sm text-red-600 dark:text-red-400">{{ errorValidacion() }}</p>
@@ -96,6 +110,7 @@ import { CategoriaGasto, Gasto, GastoInput, gastoInputVacio } from './gasto.mode
   `,
 })
 export class GastoFormComponent {
+  @Input() medioMaterial = false;
   @Input() set gasto(g: Gasto | null) {
     if (g) {
       this._esEdicion.set(true);
@@ -107,6 +122,7 @@ export class GastoFormComponent {
         descripcion:        g.descripcion,
         comprobante_ref:    g.comprobante_ref,
         responsable:        g.responsable ?? '',
+        medio_pago:         g.medio_pago,
       });
     } else {
       this._esEdicion.set(false);
@@ -140,6 +156,10 @@ export class GastoFormComponent {
 
   onSave(): void {
     if (this.errorValidacion()) return;
-    this.save.emit({ id: this._editId(), input: this._modelo() });
+    const { medio_pago, ...campos } = this._modelo();
+    const input = this.medioMaterial && !this.esEdicion()
+      ? { ...campos, medio_pago: medio_pago ?? 'SIN_DETERMINAR' }
+      : campos;
+    this.save.emit({ id: this._editId(), input });
   }
 }

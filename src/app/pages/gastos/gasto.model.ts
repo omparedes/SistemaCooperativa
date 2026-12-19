@@ -1,3 +1,6 @@
+import type { MedioMaterial } from '../pagos/boveda/boveda.service';
+import { hoyLimaISO } from '../../shared/utils/fecha-lima.util';
+
 export interface CategoriaGasto {
   id: number;
   nombre: string;
@@ -5,6 +8,7 @@ export interface CategoriaGasto {
 }
 
 export interface Gasto {
+  medio_pago?: MedioMaterial;
   id: number;
   categoria_gasto_id: number;
   fecha: string;
@@ -21,6 +25,7 @@ export interface Gasto {
 }
 
 export interface GastoInput {
+  medio_pago?: MedioMaterial;
   categoria_gasto_id: number;
   fecha: string;
   monto: number;
@@ -31,7 +36,7 @@ export interface GastoInput {
 
 export const gastoInputVacio = (): GastoInput => ({
   categoria_gasto_id: 0,
-  fecha: new Date().toISOString().slice(0, 10),
+  fecha: hoyLimaISO(),
   monto: 0,
   descripcion: null,
   comprobante_ref: null,

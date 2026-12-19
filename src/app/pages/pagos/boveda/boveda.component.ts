@@ -1,8 +1,8 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Arqueo, BovedaService, Escritura, Evento, Moneda, Movimiento, MovimientoBanco,
-  Panel, SolicitudIncierta, Ubicacion } from './boveda.service';
+import { Arqueo, BovedaService, Escritura, EstadoCaja, Evento, indicadoresCaja, MedioMaterial, Moneda,
+  Movimiento, MovimientoBanco, Panel, SolicitudIncierta, Ubicacion } from './boveda.service';
 
 const fechaLima = (dias = 0) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima',
   year: 'numeric', month: '2-digit', day: '2-digit' }).format(Date.now() + dias * 86400000);
@@ -22,6 +22,8 @@ export class BovedaComponent implements OnInit {
   private readonly servicio = inject(BovedaService);
 
   readonly panel = signal<Panel | null>(null);
+  readonly caja = signal<EstadoCaja[]>([]);
+  readonly indicadoresCaja = indicadoresCaja;
   readonly vista = signal<Vista>('custodia');
   readonly ocupado = signal(false);
   readonly error = signal('');
@@ -50,7 +52,15 @@ export class BovedaComponent implements OnInit {
   ngOnInit(): void { void this.actualizar(); }
 
   async actualizar(): Promise<void> {
-    await this.ejecutar(async () => this.panel.set(await this.servicio.consultar<Panel>('panel')));
+    await this.ejecutar(async () => {
+      const panel = await this.servicio.consultar<Panel>('panel');
+      this.panel.set(panel);
+      this.caja.set([]);
+      if (panel.caja_preparada || panel.caja_habilitada) {
+        const cajas = await Promise.all(this.monedas.map(moneda => this.servicio.estadoCaja(moneda)));
+        this.caja.set(cajas.filter((estado): estado is EstadoCaja => estado !== null));
+      }
+    });
   }
 
   async abrir(vista: Vista): Promise<void> {
@@ -112,7 +122,7 @@ export class BovedaComponent implements OnInit {
   operarMovimiento(accion: 'recibir' | 'reversar', mov: Movimiento): void {
     this.nuevo(accion, mov.moneda);
     this.entrada.cuenta_id = mov.cuenta_id;
-    this.entrada.origen = accion === 'recibir' ? mov.origen : mov.destino;
+    this.entrada.trayecto = accion === 'recibir' ? `${mov.origen}:${mov.destino}` : `${mov.destino}:${mov.origen}`;
     this.entrada.importe = mov.importe;
   }
 
@@ -122,8 +132,24 @@ export class BovedaComponent implements OnInit {
   }
 
   necesitaBanco(accion: Escritura): boolean {
-    return (accion === 'recibir' && this.entrada.origen === 'BOVEDA')
-      || ((accion === 'entregar' || accion === 'reversar') && this.entrada.origen === 'BANCO');
+    const [origen, destino] = this.entrada.trayecto.split(':');
+    return (accion === 'recibir' && destino === 'BANCO')
+      || ((accion === 'entregar' || accion === 'reversar') && origen === 'BANCO');
+  }
+
+  permiteTrasladoCaja(moneda: Moneda): boolean {
+    return this.caja().some(c => c.moneda === moneda && c.traslados_autorizados && c.disponible !== null);
+  }
+
+  permiteRecibir(movimiento: Movimiento): boolean {
+    if (movimiento.destino === 'CAJA') return this.permiteTrasladoCaja(movimiento.moneda);
+    return movimiento.origen !== 'CAJA' || this.panel()?.caja_habilitada === true;
+  }
+
+  cambiarTrayecto(trayecto: string): void {
+    this.entrada.trayecto = trayecto;
+    this.entrada.cuenta_id = null;
+    this.limpiarBanco();
   }
 
   limpiarBanco(): void {
@@ -155,8 +181,19 @@ export class BovedaComponent implements OnInit {
       banco_movimiento_id: this.necesitaBanco(accion) ? e.banco_movimiento_id : null,
     };
     if (accion === 'entregar') {
-      datos['origen'] = e.origen;
-      datos['destino'] = e.origen === 'BOVEDA' ? 'BANCO' : 'BOVEDA';
+      [datos['origen'], datos['destino']] = e.trayecto.split(':');
+    }
+    const movimiento = this.seleccionado();
+    const permisoCaja = accion === 'recibir' && movimiento ? this.permiteRecibir(movimiento) : this.permiteTrasladoCaja(e.moneda);
+    if (e.trayecto.includes('CAJA') && ['entregar', 'recibir', 'reversar'].includes(accion) && !permisoCaja) {
+      this.error.set('Confirme el disponible de Caja y la autorización del trayecto.');
+      return;
+    }
+    if (accion === 'confirmar_apertura') datos['esperado_anterior'] = e.esperado_anterior;
+    if (accion === 'clasificar_gasto' || accion === 'clasificar_abono') {
+      datos['id'] = e.idRegistro;
+      datos['medio_pago'] = e.medioMaterial;
+      datos['banco_movimiento_id'] = e.idBanco;
     }
     if (accion === 'recibir' || accion === 'reversar') datos['id'] = this.seleccionado()?.id;
     if (accion === 'justificar') datos['id'] = this.arqueoSeleccionado()?.id;
@@ -216,7 +253,9 @@ export class BovedaComponent implements OnInit {
   }
 
   codigo(id: number): string { return 'BV-' + id.toString().padStart(6, '0'); }
-  ubicacion(valor: Ubicacion): string { return valor === 'BOVEDA' ? 'Bóveda' : 'Banco'; }
+  ubicacion(valor: Ubicacion): string {
+    return { BOVEDA: 'Bóveda', BANCO: 'Banco', CAJA: 'Caja' }[valor];
+  }
   etiquetaEstado(valor: Movimiento['estado']): string { return valor === 'RECIBIDO' ? 'Recibido' : 'En tránsito'; }
 
   private enLima(fecha: string): string {
@@ -257,7 +296,9 @@ export class BovedaComponent implements OnInit {
 
   private nuevaEntrada() {
     return {
-      moneda: 'PEN' as Moneda, importe: null as number | null, origen: 'BOVEDA' as Ubicacion,
+      moneda: 'PEN' as Moneda, importe: null as number | null, trayecto: 'BOVEDA:BANCO',
+      esperado_anterior: null as number | null, idRegistro: null as number | null, idBanco: null as number | null,
+      medioMaterial: 'SIN_DETERMINAR' as MedioMaterial,
       cuenta_id: null as number | null, banco_movimiento_id: null as number | null, receptor: '',
       motivo: '', evidencia: '', observacion: '', denominaciones: '',
     };

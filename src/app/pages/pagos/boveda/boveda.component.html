@@ -12,7 +12,9 @@
       <button type="button" [attr.aria-current]="vista()==='diferencias' ? 'page' : null" [disabled]="ocupado()" (click)="abrir('diferencias')">Diferencias de arqueo</button>
     </nav>
     @if (!p.habilitado) { <p class="mensaje alerta">Solo consulta. La administración suspendió las escrituras de Bóveda.</p> }
-    <p class="mensaje alerta">Caja → Bóveda y Bóveda → Caja están bloqueados hasta validar el efectivo disponible de Caja en el servidor.</p>
+    @if (!p.caja_habilitada) {
+      <p class="mensaje alerta">Caja → Bóveda y Bóveda → Caja están bloqueados hasta validar el efectivo disponible de Caja en el servidor.</p>
+    }
   }
   @if (error()) { <p class="mensaje error" role="alert">{{ error() }}</p> }
   @if (aviso()) { <p class="mensaje exito" role="status">{{ aviso() }}</p> }
@@ -26,6 +28,44 @@
 
   @if (panel(); as p) {
     @if (vista()==='custodia') {
+      @if (caja().length) {
+        <article class="tarjeta" aria-labelledby="titulo-caja-custodia">
+          <header class="seccion"><h2 id="titulo-caja-custodia">Disponible transaccional de Caja</h2>
+            <div class="acciones">
+              <button type="button" [disabled]="!permiso() || ocupado()" (click)="nuevo('clasificar_gasto')">Clasificar egreso</button>
+              <button type="button" [disabled]="!permiso() || ocupado()" (click)="nuevo('clasificar_abono')">Clasificar abono de tarjeta</button>
+            </div>
+          </header>
+          <div class="tabla"><table>
+            <thead><tr><th scope="col">Moneda</th><th scope="col">Apertura del día</th><th scope="col">Disponible</th>
+              <th scope="col">En tránsito</th><th scope="col">Operaciones indeterminadas</th><th scope="col">Traslados</th></tr></thead>
+            <tbody>
+              @for (c of caja(); track c.moneda) {
+                <tr><th scope="row">{{ c.moneda }}</th>
+                  <td>{{ c.apertura_confirmada ? (c.apertura | number:'1.2-2') : 'Pendiente' }}
+                    @if (!c.apertura_confirmada && c.fuente_preparada) {
+                      <button type="button" class="enlace" [disabled]="!permiso() || ocupado()"
+                        (click)="nuevo('confirmar_apertura',c.moneda)">Confirmar apertura de Caja {{ c.moneda }}</button>
+                    } @else if (c.disponible !== null) { <button type="button" class="enlace"
+                      [disabled]="!permiso() || ocupado()" (click)="nuevo('arqueo_caja',c.moneda)">Registrar arqueo de Caja {{ c.moneda }}</button> }
+                  </td>
+                  <td>{{ c.disponible === null ? 'Indeterminado' : (c.disponible | number:'1.2-2') }}</td>
+                  <td>{{ c.transito === null ? 'Indeterminado' : (c.transito | number:'1.2-2') }}</td>
+                  <td>{{ c.indeterminados }}</td>
+                  <td>{{ permiteTrasladoCaja(c.moneda) ? 'Autorizados' : 'Bloqueados' }}</td>
+                </tr>
+              }
+            </tbody>
+          </table></div>
+          @for (c of caja(); track c.moneda) {
+            <details><summary>Desglose Caja {{ c.moneda }}</summary><dl class="datos">
+              @for (fila of indicadoresCaja(c); track fila.etiqueta) {
+                <div><dt>{{ fila.etiqueta }}</dt><dd>{{ fila.valor === null ? 'Indeterminado' : (fila.valor | number:'1.2-2') }}</dd></div>
+              }
+            </dl></details>
+          }
+        </article>
+      }
       <div class="tarjetas-saldo">
         @for (s of p.saldos; track s.moneda) {
           <article class="tarjeta" [attr.aria-label]="'Custodia ' + s.moneda">
@@ -72,8 +112,8 @@
           <label>Responsable<select name="responsable" [(ngModel)]="filtros.responsable">
             <option value="">Todos</option>@for (r of p.responsables; track r.id) { <option [value]="r.id">{{ r.nombre }}</option> }
           </select></label>
-          <label>Origen<select name="origenFiltro" [(ngModel)]="filtros.origen"><option value="">Todos</option><option value="BOVEDA">Bóveda</option><option value="BANCO">Banco</option></select></label>
-          <label>Destino<select name="destinoFiltro" [(ngModel)]="filtros.destino"><option value="">Todos</option><option value="BOVEDA">Bóveda</option><option value="BANCO">Banco</option></select></label>
+          <label>Origen<select name="origenFiltro" [(ngModel)]="filtros.origen"><option value="">Todos</option><option value="BOVEDA">Bóveda</option><option value="BANCO">Banco</option>@if (caja().length) { <option value="CAJA">Caja</option> }</select></label>
+          <label>Destino<select name="destinoFiltro" [(ngModel)]="filtros.destino"><option value="">Todos</option><option value="BOVEDA">Bóveda</option><option value="BANCO">Banco</option>@if (caja().length) { <option value="CAJA">Caja</option> }</select></label>
           <label>Estado<select name="estado" [(ngModel)]="filtros.estado"><option value="">Todos</option><option value="EN_TRANSITO">En tránsito</option><option value="RECIBIDO">Recibido</option></select></label>
           <label>Moneda<select name="monedaFiltro" [(ngModel)]="filtros.moneda"><option value="">Todas</option><option>PEN</option><option>USD</option></select></label>
           <button class="primario" type="submit" [disabled]="ocupado()">Buscar</button>
@@ -99,15 +139,17 @@
           <header class="seccion"><h2>{{ codigo(m.id) }} · {{ etiquetaEstado(m.estado) }}</h2>
             <div class="acciones">
               @if (m.estado==='EN_TRANSITO' && m.receptor===p.actor) {
-                <button class="primario" type="button" [disabled]="!permiso() || ocupado()" (click)="operarMovimiento('recibir',m)">Confirmar recepción</button>
+                <button class="primario" type="button" [disabled]="!permiso() || ocupado() || !permiteRecibir(m)" (click)="operarMovimiento('recibir',m)">Confirmar recepción</button>
               }
               @if (m.estado==='RECIBIDO' && !m.revierte_id && !m.compensacion_id) {
-                <button type="button" [disabled]="!permiso() || ocupado()" (click)="operarMovimiento('reversar',m)">Registrar compensación</button>
+                <button type="button" [disabled]="!permiso() || ocupado() || ((m.origen==='CAJA' || m.destino==='CAJA') && !permiteTrasladoCaja(m.moneda))" (click)="operarMovimiento('reversar',m)">Registrar compensación</button>
               }
             </div></header>
           <dl class="datos">
-            <div><dt>Cuenta</dt><dd>{{ m.cuenta }}</dd></div>
-            <div><dt>Referencia bancaria</dt><dd>{{ m.referencia_bancaria ?? 'Pendiente de cotejo' }}</dd></div>
+            @if (m.origen==='BANCO' || m.destino==='BANCO') {
+              <div><dt>Cuenta</dt><dd>{{ m.cuenta }}</dd></div>
+              <div><dt>Referencia bancaria</dt><dd>{{ m.referencia_bancaria ?? 'Pendiente de cotejo' }}</dd></div>
+            }
             <div><dt>Registro</dt><dd>{{ m.registrado_at | date:'dd/MM/yyyy HH:mm':horaLima }}</dd></div>
             <div><dt>Recepción</dt><dd>{{ m.recibido_at ? (m.recibido_at | date:'dd/MM/yyyy HH:mm':horaLima) : 'Pendiente' }}</dd></div>
           </dl>
@@ -158,6 +200,10 @@
             @case ('reversar') { Registrar traslado compensatorio }
             @case ('arqueo') { Registrar recuento {{ entrada.moneda }} }
             @case ('justificar') { Justificar diferencia }
+            @case ('confirmar_apertura') { Confirmar apertura de Caja {{ entrada.moneda }} }
+            @case ('clasificar_gasto') { Clasificar medio de un egreso }
+            @case ('clasificar_abono') { Clasificar medio de un abono de tarjeta }
+            @case ('arqueo_caja') { Registrar arqueo de Caja {{ entrada.moneda }} }
           }
         </h2><button type="button" [disabled]="ocupado() || !!incierta()" (click)="formulario.set(null)">Cerrar formulario</button></header>
         @if (accion==='apertura') { <p>Consigne el efectivo contado y el acta de apertura. El registro confirmado queda asociado a esta moneda.</p> }
@@ -165,14 +211,17 @@
         <form class="campos" #f="ngForm" (ngSubmit)="guardar(accion)">
           @if (accion==='entregar') {
             <label>Trayecto
-              <select name="origen" [(ngModel)]="entrada.origen" (ngModelChange)="limpiarBanco()">
-                <option value="BOVEDA">Bóveda → Banco</option><option value="BANCO">Banco → Bóveda</option>
+              <select name="origen" [ngModel]="entrada.trayecto" (ngModelChange)="cambiarTrayecto($event)">
+                <option value="BOVEDA:BANCO">Bóveda → Banco</option><option value="BANCO:BOVEDA">Banco → Bóveda</option>
+                @if (permiteTrasladoCaja(entrada.moneda)) {
+                  <option value="CAJA:BOVEDA">Caja → Bóveda</option><option value="BOVEDA:CAJA">Bóveda → Caja</option>
+                }
               </select>
             </label>
-            <label>Cuenta {{ entrada.moneda }}<select name="cuenta" [(ngModel)]="entrada.cuenta_id" (ngModelChange)="limpiarBanco()" required>
+            @if (entrada.trayecto.includes('BANCO')) { <label>Cuenta {{ entrada.moneda }}<select name="cuenta" [(ngModel)]="entrada.cuenta_id" (ngModelChange)="limpiarBanco()" required>
               <option [ngValue]="null">Seleccione</option>
               @for (c of p.cuentas; track c.id) { @if (c.moneda===entrada.moneda) { <option [ngValue]="c.id">{{ c.nombre }}</option> } }
-            </select></label>
+            </select></label> }
           }
           @if (accion==='entregar' || accion==='reversar') {
             <label>Receptor designado<select name="receptor" [(ngModel)]="entrada.receptor" required>
@@ -180,10 +229,29 @@
               @for (c of p.custodios; track c.id) { <option [value]="c.id">{{ c.nombre }}</option> }
             </select></label>
           }
-          @if (accion==='apertura' || accion==='entregar' || accion==='arqueo') {
+          @if (accion==='apertura' || accion==='entregar' || accion==='arqueo' || accion==='confirmar_apertura' || accion==='arqueo_caja') {
             <label>{{ accion==='entregar' ? 'Importe' : 'Efectivo contado' }} {{ entrada.moneda }}
               <input type="number" name="importe" [(ngModel)]="entrada.importe" (ngModelChange)="entrada.banco_movimiento_id=null"
                 [min]="accion==='entregar' ? 0.01 : 0" max="999999999999.99" step="0.01" required></label>
+          }
+          @if (accion==='confirmar_apertura') {
+            <label>Esperado del cierre anterior (si consta)
+              <input type="number" name="esperadoAnterior" [(ngModel)]="entrada.esperado_anterior" min="0" step="0.01">
+            </label>
+          }
+          @if (accion==='clasificar_gasto' || accion==='clasificar_abono') {
+            <label>ID del registro
+              <input type="number" name="idRegistro" [(ngModel)]="entrada.idRegistro" required min="1" step="1">
+            </label>
+            <label>Medio material<select name="medioMaterial" [(ngModel)]="entrada.medioMaterial">
+              <option value="SIN_DETERMINAR">Sin determinar</option><option value="EFECTIVO">Efectivo</option>
+              <option value="TRANSFERENCIA">Transferencia bancaria</option><option value="OTRO">Otro medio</option>
+            </select></label>
+            @if (entrada.medioMaterial==='TRANSFERENCIA') {
+              <label>ID del movimiento bancario (si existe)
+                <input type="number" name="idBanco" [(ngModel)]="entrada.idBanco" min="1" step="1">
+              </label>
+            }
           }
           @if (accion==='entregar' || accion==='reversar' || accion==='justificar') {
             <label>Motivo<input name="motivo" [(ngModel)]="entrada.motivo" minlength="5" maxlength="500" required></label>

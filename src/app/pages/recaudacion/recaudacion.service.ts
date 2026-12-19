@@ -2,6 +2,7 @@ import { inject, Injectable } from '@angular/core';
 import { SUPABASE_CLIENT } from '../../core/services/supabase.client';
 import { AbonoLog, ResultadoRecaudacion, SocioTarjeta } from './recaudacion.model';
 import { construirFechaPagoLimaISO } from '../../shared/utils/fecha-lima.util';
+import type { MedioMaterial } from '../pagos/boveda/boveda.service';
 
 interface SocioRow {
   id: number;
@@ -96,7 +97,7 @@ export class RecaudacionService {
 
   // ── Registrar recaudación masiva ──────────────────────────────────────────
   async registrarRecaudacion(
-    abonos: { socio_id: number; monto: number }[],
+    abonos: { socio_id: number; monto: number; medio_pago?: MedioMaterial; evidencia_medio_pago?: string }[],
     fecha: string,
   ): Promise<ResultadoRecaudacion> {
     const userId = (await this.db.auth.getUser()).data.user?.id ?? null;

@@ -102,6 +102,12 @@ import { Gasto, GastoInput } from './gasto.model';
                     <!-- DETALLE: descripción + categoría + fecha -->
                     <td class="px-4 py-3">
                       <p class="text-gray-800 dark:text-gray-200">{{ g.descripcion || '—' }}</p>
+                      @if (medioMaterial()) {
+                        <p class="text-xs text-gray-500 dark:text-gray-400">ID {{ g.id }} ·
+                          {{ g.medio_pago === 'EFECTIVO' ? 'Efectivo' : g.medio_pago === 'TRANSFERENCIA' ?
+                            'Transferencia bancaria' : g.medio_pago === 'OTRO' ? 'Otro medio' : 'Sin determinar' }}
+                        </p>
+                      }
                       <div class="flex items-center gap-2 mt-1">
                         <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-brand-50 dark:bg-brand-900/20 text-brand-700 dark:text-brand-300">
                           {{ nombreCategoria(g.categoria_gasto_id) }}
@@ -163,6 +169,7 @@ import { Gasto, GastoInput } from './gasto.model';
       <app-gasto-form
         [gasto]="gastoEnEdicion()"
         [categorias]="categorias()"
+        [medioMaterial]="medioMaterial()"
         (save)="onSave($event)"
         (cancel)="cerrarForm()" />
     }
@@ -212,6 +219,7 @@ export class GastoListComponent implements OnInit, OnDestroy {
 
   readonly gastos       = this.svc.gastos;
   readonly categorias   = this.svc.categorias;
+  readonly medioMaterial = this.svc.medioMaterial;
   readonly loading      = this.svc.loading;
   readonly error        = this.svc.error;
 

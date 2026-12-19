@@ -10,6 +10,7 @@ export interface CapacidadesBackend {
   operaciones_historicas?: boolean;
   conciliacion_historica?: boolean;
   boveda?: boolean;
+  caja_transaccional?: boolean;
 }
 
 const CAPACIDADES_POR_DEFECTO: CapacidadesBackend = {
@@ -91,6 +92,7 @@ export class CapacidadesSistemaService {
       ...((data as Partial<CapacidadesBackend> | null)?.conciliacion_historica === true
         ? { conciliacion_historica: true } : {}),
       ...((data as Partial<CapacidadesBackend> | null)?.boveda === true ? { boveda: true } : {}),
+      ...((data as Partial<CapacidadesBackend> | null)?.caja_transaccional === true ? { caja_transaccional: true } : {}),
     };
     this.estado.set(parsed);
     this.cargado.set(true);

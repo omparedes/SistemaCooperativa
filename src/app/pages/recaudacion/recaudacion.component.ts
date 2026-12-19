@@ -2,6 +2,8 @@ import { Component, computed, inject, OnInit, signal, ChangeDetectionStrategy } 
 import { RecaudacionService } from './recaudacion.service';
 import { AbonoLog, ResultadoRecaudacion, SocioTarjeta } from './recaudacion.model';
 import { hoyLimaISO } from '../../shared/utils/fecha-lima.util';
+import { CapacidadesSistemaService } from '../../core/services/capacidades-sistema.service';
+import type { MedioMaterial } from '../pagos/boveda/boveda.service';
 
 type Tab = 'registro' | 'gestion' | 'historial';
 
@@ -57,6 +59,11 @@ function formatFecha(s: string): string {
       <!-- TAB 1: REGISTRO SEMANAL                                          -->
       <!-- ================================================================ -->
       @if (tab() === 'registro') {
+        @if (capacidades.capacidades().caja_transaccional) {
+          <p class="mb-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
+            Use un medio común únicamente si la evidencia cubre todos los abonos del lote. Administración puede cotejar cada abono por su ID en Bóveda.
+          </p>
+        }
         <div class="space-y-4">
 
           <!-- Barra superior: fecha + monto rápido + acciones -->
@@ -205,6 +212,23 @@ function formatFecha(s: string): string {
               </div>
             }
 
+            @if (capacidades.capacidades().caja_transaccional) {
+              <div class="grid gap-3 sm:grid-cols-2">
+                <label class="text-sm dark:text-gray-300">Medio material del lote
+                  <select [value]="medioMaterial()" (change)="cambiarMedio($event)"
+                    class="mt-1 block w-full rounded-lg border border-gray-300 p-2 dark:border-gray-600 dark:bg-gray-900">
+                    <option value="SIN_DETERMINAR">Sin determinar</option><option value="EFECTIVO">Efectivo</option>
+                    <option value="TRANSFERENCIA">Transferencia bancaria</option><option value="OTRO">Otro medio</option>
+                  </select>
+                </label>
+                @if (medioMaterial()!=='SIN_DETERMINAR') {
+                  <label class="text-sm dark:text-gray-300">Referencia de la evidencia del lote
+                    <input [value]="evidenciaMedio()" (input)="cambiarEvidencia($event)" maxlength="800"
+                      class="mt-1 block w-full rounded-lg border border-gray-300 p-2 dark:border-gray-600 dark:bg-gray-900">
+                  </label>
+                }
+              </div>
+            }
             <!-- Botón registrar -->
             <div class="flex justify-end">
               <button
@@ -381,7 +405,9 @@ function formatFecha(s: string): string {
                 <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                   @for (a of historial(); track a.id) {
                     <tr class="bg-white dark:bg-gray-800">
-                      <td class="px-5 py-3 font-medium text-gray-800 dark:text-white">{{ a.nombre_socio }}</td>
+                      <td class="px-5 py-3 font-medium text-gray-800 dark:text-white">{{ a.nombre_socio }}
+                        <span class="block text-xs text-gray-500 dark:text-gray-400">Abono ID {{ a.id }}</span>
+                      </td>
                       <td class="px-4 py-3 text-gray-500 dark:text-gray-400">{{ formatFecha(a.fecha) }}</td>
                       <td class="px-4 py-3 text-right font-semibold text-emerald-600 dark:text-emerald-400">
                         {{ formatSoles(a.monto) }}
@@ -415,6 +441,7 @@ function formatFecha(s: string): string {
   `,
 })
 export class RecaudacionComponent implements OnInit {
+  protected readonly capacidades = inject(CapacidadesSistemaService);
   private readonly svc = inject(RecaudacionService);
 
   readonly formatSoles  = formatSoles;
@@ -443,6 +470,8 @@ export class RecaudacionComponent implements OnInit {
   readonly montoRapido       = signal(0);
   readonly abonos            = signal<Record<number, number>>({});
   readonly guardando         = signal(false);
+  readonly medioMaterial     = signal<MedioMaterial>('SIN_DETERMINAR');
+  readonly evidenciaMedio    = signal('');
   readonly errorRegistro     = signal<string | null>(null);
   readonly resultadoRegistro = signal<ResultadoRecaudacion | null>(null);
 
@@ -454,6 +483,15 @@ export class RecaudacionComponent implements OnInit {
   readonly conteoAbonos = computed(() =>
     Object.values(this.abonos()).filter(m => m > 0).length,
   );
+
+  cambiarMedio(evento: Event): void {
+    this.medioMaterial.set((evento.target as HTMLSelectElement).value as MedioMaterial);
+    this.evidenciaMedio.set('');
+  }
+
+  cambiarEvidencia(evento: Event): void {
+    this.evidenciaMedio.set((evento.target as HTMLInputElement).value);
+  }
 
   getAbono(socioId: number): number {
     return this.abonos()[socioId] ?? 0;
@@ -485,6 +523,8 @@ export class RecaudacionComponent implements OnInit {
   limpiarAbonos(): void {
     this.abonos.set({});
     this.montoRapido.set(0);
+    this.medioMaterial.set('SIN_DETERMINAR');
+    this.evidenciaMedio.set('');
     this.resultadoRegistro.set(null);
     this.errorRegistro.set(null);
   }
@@ -502,11 +542,20 @@ export class RecaudacionComponent implements OnInit {
       return;
     }
 
+    const medio = this.capacidades.capacidades().caja_transaccional ? this.medioMaterial() : 'SIN_DETERMINAR';
+    const evidencia = this.evidenciaMedio().trim();
+    if (medio !== 'SIN_DETERMINAR' && evidencia.length < 5) {
+      this.errorRegistro.set('Indica una referencia documental de al menos cinco caracteres para el lote.');
+      return;
+    }
+
     this.guardando.set(true);
     try {
-      const r = await this.svc.registrarRecaudacion(items, this.fechaRecaudacion());
-      this.resultadoRegistro.set(r);
+      const abonos = medio === 'SIN_DETERMINAR' ? items
+        : items.map(item => ({ ...item, medio_pago: medio, evidencia_medio_pago: evidencia }));
+      const r = await this.svc.registrarRecaudacion(abonos, this.fechaRecaudacion());
       this.limpiarAbonos();
+      this.resultadoRegistro.set(r);
       // Refrescar saldos
       const actualizados = await this.svc.listarConTarjeta();
       this.sociosActivos.set(actualizados);
@@ -582,6 +631,7 @@ export class RecaudacionComponent implements OnInit {
   }
 
   async ngOnInit(): Promise<void> {
+    void this.capacidades.cargar().catch(() => undefined);
     try {
       this.sociosActivos.set(await this.svc.listarConTarjeta());
     } catch { /* manejado en template */ }

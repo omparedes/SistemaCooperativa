@@ -1,7 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import * as xlsx from 'xlsx';
 import { BovedaComponent } from './boveda.component';
-import { BovedaService, Movimiento, Panel, SolicitudIncierta } from './boveda.service';
+import { BovedaService, EstadoCaja, Movimiento, Panel, SolicitudIncierta } from './boveda.service';
 
 const base: Panel = {
   actor: 'administrador-prueba', habilitado: true, caja_habilitada: false,
@@ -32,8 +32,8 @@ async function foto(nombre: string): Promise<void> {
   w.__fin004Captura = null;
 }
 
-function montar(consultar: jasmine.Spy) {
-  TestBed.configureTestingModule({ providers: [{ provide: BovedaService, useValue: { consultar } }] });
+function montar(consultar: jasmine.Spy, estadoCaja = jasmine.createSpy('estadoCaja')) {
+  TestBed.configureTestingModule({ providers: [{ provide: BovedaService, useValue: { consultar, estadoCaja } }] });
   const f = TestBed.createComponent(BovedaComponent);
   const root: HTMLElement = f.nativeElement;
   const estado = async () => { f.detectChanges(); await f.whenStable(); f.detectChanges(); };
@@ -52,6 +52,50 @@ function montar(consultar: jasmine.Spy) {
 }
 
 describe('FIN-004 Bóveda', () => {
+  it('distingue Caja preparada de Caja autorizada y entrega sin crear un cotejo bancario', async () => {
+    const panel = { ...structuredClone(base), caja_preparada: true };
+    const pen: EstadoCaja = {
+      fecha: '2026-12-19', moneda: 'PEN', fuente_preparada: true, traslados_autorizados: false,
+      apertura_confirmada: false, apertura: null, contado: null, esperado_anterior: null,
+      diferencia_apertura: null, disponible: null, cobros_efectivos: null, gastos_efectivos: null, abonos_efectivos: null,
+      ajustes: null, traslados_enviados: null, traslados_recibidos: null, transito: 0, indeterminados: 1,
+    };
+    const consultar = jasmine.createSpy('consultar').and.callFake(async () => panel);
+    const caja = jasmine.createSpy('estadoCaja').and.callFake(async (moneda: string) => moneda === 'PEN'
+      ? { ...pen } : { ...pen, moneda: 'USD' });
+    const { f, root, estado, boton, seleccionar, escribir } = montar(consultar, caja);
+    await estado();
+    expect(root.textContent).toContain('Disponible transaccional de Caja');
+    expect(root.textContent).toContain('Indeterminado');
+    boton('Registrar entrega PEN').click();
+    await estado();
+    expect(root.querySelector('option[value="CAJA:BOVEDA"]')).toBeNull();
+    boton('Cerrar formulario').click();
+    await estado();
+    await foto('04_caja_sin_apertura');
+
+    panel.caja_habilitada = true;
+    Object.assign(pen, { apertura_confirmada: true, apertura: 15000, disponible: 15000, indeterminados: 0,
+      traslados_autorizados: true });
+    await f.componentInstance.actualizar();
+    await estado();
+    boton('Registrar entrega PEN').click();
+    await estado();
+    seleccionar('origen', 'Caja → Bóveda');
+    seleccionar('receptor', 'Custodio de prueba');
+    escribir('importe', '10000');
+    escribir('motivo', 'Entrega física local');
+    escribir('evidencia', 'Guía sintética FIN-004.1');
+    await estado();
+    expect(root.querySelector('[name="cuenta"]')).toBeNull();
+    await foto('05_entrega_desde_caja');
+    boton('Guardar registro').click();
+    await estado();
+    expect(consultar).toHaveBeenCalledWith('entregar', jasmine.objectContaining({
+      origen: 'CAJA', destino: 'BOVEDA', importe: 10000, cuenta_id: null, banco_movimiento_id: null,
+    }), jasmine.any(String));
+  }, 25_000);
+
   it('registra una entrega, coteja recepción bancaria y exporta el traslado separado', async () => {
     const panel = structuredClone(base);
     let movimiento: Movimiento | null = null;

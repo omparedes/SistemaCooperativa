@@ -1,4 +1,5 @@
 import { inject, Injectable } from '@angular/core';
+import { EstadoCaja, indicadoresCaja } from '../../pages/pagos/boveda/boveda.service';
 import {
   formatearFechaLargaLima,
   formatearFechaTicketLima,
@@ -329,9 +330,9 @@ export class PdfGeneratorService {
   // -------------------------------------------------------------------------
 
   /** Genera el arqueo diario y lo abre en nueva pestaña. */
-  async generarArqueoYAbrir(resumen: ArqueoResumen, cajero: string): Promise<void> {
+  async generarArqueoYAbrir(resumen: ArqueoResumen, cajero: string, caja?: EstadoCaja | null): Promise<void> {
     const pm = await this.cargarModulo();
-    await pm.createPdf(this.construirDocumentoArqueo(resumen, cajero)).open();
+    await pm.createPdf(this.construirDocumentoArqueo(resumen, cajero, caja)).open();
   }
 
   /** Genera el arqueo diario y lo descarga. */
@@ -341,7 +342,7 @@ export class PdfGeneratorService {
       .download(`arqueo-${resumen.fecha}.pdf`);
   }
 
-  private construirDocumentoArqueo(r: ArqueoResumen, cajero: string): DocDefinition {
+  private construirDocumentoArqueo(r: ArqueoResumen, cajero: string, caja?: EstadoCaja | null): DocDefinition {
     const pct = (n: number) =>
       r.total_dia > 0 ? `${((n / r.total_dia) * 100).toFixed(1)}%` : '0.0%';
 
@@ -396,7 +397,7 @@ export class PdfGeneratorService {
           },
           {
             stack: [
-              { text: 'EFECTIVO (GAVETA)', fontSize: 7.5, bold: true, color: '#166534' },
+              { text: 'EFECTIVO ESTIMADO', fontSize: 7.5, bold: true, color: '#166534' },
               { text: `S/ ${r.efectivo_fisico_caja.toFixed(2)}`, fontSize: 16, bold: true, color: C.verde, margin: [0, 3, 0, 2] },
               { text: `Cobrado Ef.: S/ ${r.total_efectivo.toFixed(2)}`, fontSize: 7.5, color: '#166534' },
             ],
@@ -508,7 +509,7 @@ export class PdfGeneratorService {
                       [{ text: '(+) Cobranza en Efectivo', fontSize: 7.5, color: C.grisOsc }, { text: `S/ ${r.total_efectivo.toFixed(2)}`, fontSize: 7.5, alignment: 'right' as const }],
                       [{ text: '(−) Egresos en Efectivo', fontSize: 7.5, color: '#B91C1C' }, { text: `S/ ${r.total_gastos.toFixed(2)}`, fontSize: 7.5, color: '#B91C1C', alignment: 'right' as const }],
                       [{ text: '(−) Faltantes / (+) Sobrantes', fontSize: 7.5, color: C.grisOsc }, { text: `S/ ${(r.total_sobrantes - r.total_faltantes).toFixed(2)}`, fontSize: 7.5, alignment: 'right' as const }],
-                      [{ text: '(=) EFECTIVO REAL EN GAVETA', fontSize: 8.5, bold: true, color: '#166534', fillColor: '#F0FDF4' }, { text: `S/ ${r.efectivo_fisico_caja.toFixed(2)}`, fontSize: 9, bold: true, color: '#166534', alignment: 'right' as const, fillColor: '#F0FDF4' }],
+                      [{ text: '(=) EFECTIVO ESTIMADO EN GAVETA', fontSize: 8.5, bold: true, color: '#166534', fillColor: '#F0FDF4' }, { text: `S/ ${r.efectivo_fisico_caja.toFixed(2)}`, fontSize: 9, bold: true, color: '#166534', alignment: 'right' as const, fillColor: '#F0FDF4' }],
                     ],
                   },
                   layout: 'noBorders',
@@ -875,6 +876,21 @@ export class PdfGeneratorService {
 
         // Tarjetas KPI
         kpiTable,
+
+        ...(caja ? [{
+          stack: [
+            { text: `ARQUEO DE CAJA · FUENTE DEL SERVIDOR (${caja.moneda})`, bold: true, color: C.azul },
+            { text: `Caja global · ${caja.apertura_confirmada ? 'Apertura confirmada' : 'Apertura pendiente'} · ${caja.indeterminados} operaciones indeterminadas`, fontSize: 8 },
+            {
+              table: { widths: ['*', 115], body: indicadoresCaja(caja).map(fila => [
+                { text: fila.etiqueta, fontSize: 8 },
+                { text: fila.valor == null ? 'Indeterminado' : fila.valor.toFixed(2), fontSize: 8, alignment: 'right' as const },
+              ]) },
+              layout: 'lightHorizontalLines',
+            },
+          ],
+          margin: [0, 0, 0, 10] as [number, number, number, number],
+        }] : []),
 
         // Cuadro de Resumen Consolidado (Matriz Origen vs Método)
         { text: 'RESUMEN CONSOLIDADO DE INGRESOS (POR ORIGEN Y MÉTODO)', fontSize: 8.5, bold: true, color: C.azul, margin: [0, 0, 0, 3] },
