@@ -20,6 +20,26 @@ import {
   TipoPagadorHistorico,
 } from './recibos-historicos.model';
 import { CamposRegularizacionTarjetasComponent } from './campos-regularizacion-tarjetas.component';
+import {
+  AVISO_RECIBO_FISICO_NO_ACREDITA_AUSENCIA,
+  buscarSiguientePendienteId,
+  crearVerificacionesVacias,
+  esErrorDeRedOCierreIncertidumbre,
+  EstadoEnvioRevision,
+  evaluarPersistenciaRevision,
+  generarEvidenciaYMotivoRevision,
+  obtenerBadgeClaseEstado,
+  obtenerConfigOpcionRevision,
+  obtenerEtiquetaEstado,
+  obtenerOpcionInicialDesdeCabecera,
+  obtenerOpcionesRevision,
+  obtenerVerificacionesRequeridas,
+  requiereSustentoDetallado,
+  ResultadoRevisionOpcion,
+  SnapshotRevisionPrevia,
+  validarRevisionFrontend,
+  VerificacionesRevision,
+} from './recibos-historicos-revision.helper';
 import { RecibosHistoricosService } from './recibos-historicos.service';
 
 @Component({
@@ -397,12 +417,12 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
             <select class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                     [value]="filtroEstado()" (change)="filtroEstado.set(asValue($event))">
               <option value="">Todos los estados</option>
-              <option value="BORRADOR">BORRADOR</option>
-              <option value="REGISTRADO_PENDIENTE">REGISTRADO_PENDIENTE</option>
-              <option value="OBSERVADO">OBSERVADO</option>
-              <option value="CONCILIADO_EXISTENTE">CONCILIADO_EXISTENTE</option>
-              <option value="RECONOCIDO_FALTANTE">RECONOCIDO_FALTANTE</option>
-              <option value="ANULADO">ANULADO</option>
+              <option value="BORRADOR">Borrador</option>
+              <option value="REGISTRADO_PENDIENTE">Pendiente de revisión</option>
+              <option value="OBSERVADO">Observado</option>
+              <option value="CONCILIADO_EXISTENTE">Conciliado (existente / apertura)</option>
+              <option value="RECONOCIDO_FALTANTE">Ingreso faltante reconocido</option>
+              <option value="ANULADO">Anulado</option>
             </select>
             <select class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                     [value]="filtroMetodo()" (change)="filtroMetodo.set(asValue($event))">
@@ -414,6 +434,30 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                     class="h-9 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700">
               Buscar
             </button>
+          </div>
+
+          <!-- Indicadores de avance (vista actual, UX-HIST-004) -->
+          <div class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-5">
+            <div class="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 dark:border-gray-700 dark:bg-gray-800/60">
+              <div class="text-[10px] font-medium text-gray-500 dark:text-gray-400">Encontrados</div>
+              <div class="text-sm font-bold text-gray-800 dark:text-white">{{ totalRecibos() }}</div>
+            </div>
+            <div class="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 dark:border-sky-800 dark:bg-sky-900/20">
+              <div class="text-[10px] font-medium text-sky-700 dark:text-sky-300">Pendientes (pág.)</div>
+              <div class="text-sm font-bold text-sky-800 dark:text-sky-200">{{ indicadoresPagina().pendientes }}</div>
+            </div>
+            <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 dark:border-amber-800 dark:bg-amber-900/20">
+              <div class="text-[10px] font-medium text-amber-700 dark:text-amber-300">Observados (pág.)</div>
+              <div class="text-sm font-bold text-amber-800 dark:text-amber-200">{{ indicadoresPagina().observados }}</div>
+            </div>
+            <div class="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 dark:border-blue-800 dark:bg-blue-900/20">
+              <div class="text-[10px] font-medium text-blue-700 dark:text-blue-300">Conciliados (pág.)</div>
+              <div class="text-sm font-bold text-blue-800 dark:text-blue-200">{{ indicadoresPagina().conciliados }}</div>
+            </div>
+            <div class="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 dark:border-emerald-800 dark:bg-emerald-900/20">
+              <div class="text-[10px] font-medium text-emerald-700 dark:text-emerald-300">Faltantes rec. (pág.)</div>
+              <div class="text-sm font-bold text-emerald-800 dark:text-emerald-200">{{ indicadoresPagina().reconocidos }}</div>
+            </div>
           </div>
 
           <div class="overflow-x-auto">
@@ -439,7 +483,11 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                     <td class="py-2 pr-2">{{ r.regularizacion_tarjetas ? 'Regularización documental' : r.atribucion_estado }}</td>
                     <td class="py-2 pr-2 text-right font-mono">S/ {{ (r.regularizacion_tarjetas?.importe_documental ?? r.total_general) | number:'1.2-2' }}</td>
                     <td class="py-2 pr-2">
-                      <span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-semibold dark:bg-gray-700">{{ r.estado }}</span>
+                      <span class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                            [class]="badgeClaseEstado(r)"
+                            [title]="'Código técnico: ' + r.estado">
+                        {{ etiquetaEstado(r) }}
+                      </span>
                       @if (r.enlace_erp_invalido) {
                         <span class="ml-1 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700">Enlace inválido</span>
                       }
@@ -834,50 +882,103 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
         </div>
       }
 
-      <!-- MODAL DETALLE, EDICIÓN Y REVISIÓN -->
+      <!-- MODAL DETALLE, EDICIÓN Y REVISIÓN (UX-001) -->
       @if (detalleActual(); as det) {
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div class="max-h-[90vh] w-full max-w-4xl space-y-4 overflow-y-auto rounded-2xl bg-white p-5 shadow-xl dark:bg-gray-dark">
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-contain"
+             (keydown)="onModalKeydown($event)">
+          <div class="max-h-[92vh] w-full max-w-4xl space-y-4 overflow-y-auto overscroll-contain rounded-2xl bg-white p-5 shadow-xl dark:bg-gray-dark"
+               role="dialog" aria-modal="true" aria-labelledby="modal-rh-titulo">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-3 dark:border-gray-700">
               <div>
-                <p class="text-[11px] font-bold uppercase tracking-wider text-amber-700">
+                <p class="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
                   COPIA DE REGISTRO HISTÓRICO — NO ES RECIBO DIGITAL
                 </p>
-                <h3 class="text-base font-bold text-gray-800 dark:text-white">
+                <h3 id="modal-rh-titulo" class="text-base font-bold text-gray-800 dark:text-white">
                   {{ det.cabecera.serie_fisica }}-{{ det.cabecera.numero_fisico }} · {{ det.cabecera.pagador_nombre }}
                 </h3>
               </div>
-              <div class="flex flex-wrap gap-2">
+              <div class="flex flex-wrap items-center gap-2">
+                @if (pendientesRestantesEnPagina() > 0 && auth.esAdmin()) {
+                  <span class="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800 dark:bg-sky-900/40 dark:text-sky-200">
+                    {{ pendientesRestantesEnPagina() }} pendiente(s) en pág.
+                  </span>
+                }
                 @if (puedeEditarDetalle(det.cabecera)) {
                   <button type="button" (click)="iniciarEdicionDetalle()"
-                          class="rounded-lg border border-brand-500 px-3 py-1.5 text-xs font-semibold text-brand-600">
+                          [disabled]="revEnvioBloqueado()"
+                          class="rounded-lg border border-brand-500 px-3 py-1.5 text-xs font-semibold text-brand-600 disabled:opacity-50 dark:text-brand-300">
                     {{ modoEdicionDetalle() ? 'Cancelar edición' : 'Editar registro' }}
                   </button>
                 }
                 <button type="button" (click)="imprimirCopiaHistorica()"
-                        class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold">
+                        class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-semibold dark:border-gray-600 dark:text-gray-200">
                   Imprimir Copia
                 </button>
-                <button type="button" (click)="detalleActual.set(null)"
-                        class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs">
+                <button type="button" (click)="cerrarModalDetalle()"
+                        [disabled]="revEnvioBloqueado()"
+                        class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs disabled:opacity-50 dark:border-gray-600 dark:text-gray-200">
                   Cerrar
                 </button>
               </div>
             </div>
 
+            <!-- Banners de error, estado y confirmación DENTRO del modal (UX-HIST-002 / UX-HIST-003) -->
+            @if (modalError()) {
+              <div id="modal-rh-error-banner" role="alert" aria-live="assertive"
+                   class="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-800 dark:border-red-700 dark:bg-red-900/40 dark:text-red-200">
+                <div class="font-bold">
+                  {{ revEstadoEnvio() === 'rechazado' ? 'Revisión rechazada — el registro no fue modificado' : 'No se pudo completar la operación' }}
+                </div>
+                <div class="mt-0.5">{{ modalError() }}</div>
+              </div>
+            }
+            @if (modalMensajeOk()) {
+              <div role="status" aria-live="polite"
+                   class="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-800 dark:border-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-200">
+                {{ modalMensajeOk() }}
+              </div>
+            }
+            @if (revEstadoEnvio() === 'procesando') {
+              <div role="status" aria-live="polite"
+                   class="rounded-xl border border-blue-300 bg-blue-50 px-4 py-2.5 text-xs font-semibold text-blue-800 dark:border-blue-700 dark:bg-blue-900/30 dark:text-blue-200">
+                Procesando revisión en el servidor… No cierre la ventana ni vuelva a enviar.
+              </div>
+            }
+            @if (revEstadoEnvio() === 'incierto') {
+              <div role="alert" aria-live="assertive"
+                   class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-100">
+                <div>
+                  <div class="font-bold">Resultado incierto por problema de conexión</div>
+                  <div>{{ revMensajeEstado() }}</div>
+                </div>
+                <button type="button" (click)="verificarEstadoPersistidoRevision()"
+                        [disabled]="verificandoPersistencia()"
+                        class="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50">
+                  {{ verificandoPersistencia() ? 'Verificando…' : 'Verificar estado persistido' }}
+                </button>
+              </div>
+            }
+
             <div class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
               <div>Fecha recibo: <strong>{{ det.cabecera.fecha_recibo }}</strong></div>
-              <div>Estado: <strong>{{ det.cabecera.estado }}</strong></div>
+              <div>
+                Estado:
+                <span class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                      [class]="badgeClaseEstado(det.cabecera)"
+                      [title]="'Código técnico: ' + det.cabecera.estado">
+                  {{ etiquetaEstado(det.cabecera) }}
+                </span>
+              </div>
               <div>Atribución: <strong>{{ det.cabecera.atribucion_estado }}</strong></div>
               <div>{{ det.cabecera.regularizacion_tarjetas ? 'Importe documental' : 'Total' }}:
                 <strong>S/ {{ (det.cabecera.regularizacion_tarjetas?.importe_documental ?? det.cabecera.total_general) | number:'1.2-2' }}</strong></div>
               <div>Digitador: <strong>{{ det.cabecera.operador_nombre ?? '-' }}</strong></div>
               <div>Fuente: <strong>{{ det.cabecera.fuente_documento }}</strong></div>
-              <div class="col-span-2">Evidencia: <strong>{{ det.cabecera.evidencia_conciliacion ?? '-' }}</strong></div>
+              <div class="col-span-2">Evidencia actual: <strong>{{ det.cabecera.evidencia_conciliacion ?? '-' }}</strong></div>
             </div>
 
             @if (det.cabecera.enlace_erp_invalido) {
-              <div class="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+              <div class="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700 dark:border-red-700 dark:bg-red-900/30 dark:text-red-200">
                 Alerta: el pago ERP vinculado (#{{ det.cabecera.pago_erp_vinculado_id }}) fue anulado o modificado posteriormente. Requiere nueva revisión.
               </div>
             }
@@ -896,8 +997,8 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                     }
                   }
                   <label>Motivo de edición <input class="rounded border p-1 dark:bg-gray-700" [value]="edMotivo()" (input)="edMotivo.set(asValue($event))"/></label>
-                  <button type="button" [disabled]="guardando()" (click)="guardarEdicionDetalle()" class="justify-self-end rounded bg-brand-600 px-3 py-1.5 text-white">
-                    Guardar cambios documentales
+                  <button type="button" [disabled]="guardando()" (click)="guardarEdicionDetalle()" class="justify-self-end rounded bg-brand-600 px-3 py-1.5 text-white disabled:opacity-50">
+                    {{ guardando() ? 'Guardando…' : 'Guardar cambios documentales' }}
                   </button>
                 </div>
               } @else {
@@ -938,94 +1039,232 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                   Editar recibo histórico (v{{ det.cabecera.version_actual }} · OCC activo)
                 </div>
                 <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <input type="date" class="h-8 rounded border px-2 text-xs" [value]="edFecha()" (input)="edFecha.set(asValue($event))"/>
-                  <select class="h-8 rounded border px-2 text-xs" [value]="edPuestoId() ?? ''" (change)="edPuestoId.set(asNumberOrNull($event))">
+                  <input type="date" class="h-8 rounded border px-2 text-xs dark:border-gray-600 dark:bg-gray-700" [value]="edFecha()" (input)="edFecha.set(asValue($event))"/>
+                  <select class="h-8 rounded border px-2 text-xs dark:border-gray-600 dark:bg-gray-700" [value]="edPuestoId() ?? ''" (change)="edPuestoId.set(asNumberOrNull($event))">
                     <option value="" [selected]="edPuestoId() === null">-- Sin puesto --</option>
                     @for (pu of puestos(); track pu.id) { <option [value]="pu.id" [selected]="edPuestoId() === pu.id">Puesto {{ pu.codigo_puesto }}</option> }
                   </select>
-                  <input type="text" placeholder="Fuente" class="h-8 rounded border px-2 text-xs" [value]="edFuente()" (input)="edFuente.set(asValue($event))"/>
+                  <input type="text" placeholder="Fuente" class="h-8 rounded border px-2 text-xs dark:border-gray-600 dark:bg-gray-700" [value]="edFuente()" (input)="edFuente.set(asValue($event))"/>
                 </div>
                 @for (l of edLineas(); track $index) {
                   <div class="grid grid-cols-4 gap-2 text-xs">
-                    <input type="text" class="h-8 rounded border px-2" [value]="l.concepto_descripcion" (input)="actualizarEdLinea($index, 'concepto_descripcion', asValue($event))"/>
-                    <input type="number" step="0.01" class="h-8 rounded border px-2 text-right font-mono" [value]="l.monto" (input)="actualizarEdLinea($index, 'monto', asNumberOrZero($event))"/>
-                    <select class="h-8 rounded border px-2" [value]="l.metodo_pago" (change)="actualizarEdLinea($index, 'metodo_pago', $any(asValue($event)))">
+                    <input type="text" class="h-8 rounded border px-2 dark:border-gray-600 dark:bg-gray-700" [value]="l.concepto_descripcion" (input)="actualizarEdLinea($index, 'concepto_descripcion', asValue($event))"/>
+                    <input type="number" step="0.01" class="h-8 rounded border px-2 text-right font-mono dark:border-gray-600 dark:bg-gray-700" [value]="l.monto" (input)="actualizarEdLinea($index, 'monto', asNumberOrZero($event))"/>
+                    <select class="h-8 rounded border px-2 dark:border-gray-600 dark:bg-gray-700" [value]="l.metodo_pago" (change)="actualizarEdLinea($index, 'metodo_pago', $any(asValue($event)))">
                       <option value="Efectivo">Efectivo</option>
                       <option value="Transferencia">Transferencia</option>
                     </select>
-                    <input type="text" placeholder="Ref. bancaria" class="h-8 rounded border px-2" [value]="l.referencia_bancaria ?? ''" (input)="actualizarEdLinea($index, 'referencia_bancaria', asValue($event))"/>
+                    <input type="text" placeholder="Ref. bancaria" class="h-8 rounded border px-2 dark:border-gray-600 dark:bg-gray-700" [value]="l.referencia_bancaria ?? ''" (input)="actualizarEdLinea($index, 'referencia_bancaria', asValue($event))"/>
                   </div>
                 }
-                <input type="text" placeholder="Motivo obligatorio de edición (mín. 5 car.)" class="h-8 w-full rounded border px-2 text-xs"
+                <input type="text" placeholder="Motivo obligatorio de edición (mín. 5 car.)" class="h-8 w-full rounded border px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
                        [value]="edMotivo()" (input)="edMotivo.set(asValue($event))"/>
                 <div class="flex justify-end">
-                  <button type="button" (click)="guardarEdicionDetalle()" class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white">
-                    Guardar cambios (rpc_rh_editar_recibo)
+                  <button type="button" [disabled]="guardando()" (click)="guardarEdicionDetalle()" class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">
+                    {{ guardando() ? 'Guardando…' : 'Guardar cambios' }}
                   </button>
                 </div>
               </div>
             }
 
             @if (auth.esAdmin() && (!det.cabecera.regularizacion_tarjetas || regularizacionHabilitada())) {
-              <div class="space-y-2 rounded-xl border border-gray-200 p-3 dark:border-gray-700">
+              <div class="space-y-3 rounded-xl border border-gray-200 p-4 dark:border-gray-700">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <h4 class="text-xs font-bold">{{ det.cabecera.regularizacion_tarjetas ? 'Revisión documental' : 'Revisión / Conciliación' }} (Administrador)</h4>
+                  <div>
+                    <h4 class="text-xs font-bold text-gray-800 dark:text-white">
+                      {{ det.cabecera.regularizacion_tarjetas ? 'Revisión documental' : 'Revisión rápida y conciliación' }} (Administrador)
+                    </h4>
+                    <p class="text-[11px] text-gray-500 dark:text-gray-400">
+                      Seleccione el resultado, confirme las verificaciones humanas y revise la evidencia generada. Atajo: Ctrl+Enter para confirmar.
+                    </p>
+                  </div>
                   @if (!det.cabecera.regularizacion_tarjetas) {
-                  <button type="button" (click)="buscarCandidatosRevision(det.cabecera)"
-                          class="rounded border border-blue-500 px-2.5 py-1 text-[11px] font-semibold text-blue-600">
-                    Buscar candidatos ERP elegibles
-                  </button>
+                    <button type="button" (click)="buscarCandidatosRevision(det.cabecera)"
+                            [disabled]="revBuscandoCandidatos() || revEnvioBloqueado()"
+                            class="rounded-lg border border-blue-500 px-3 py-1.5 text-[11px] font-semibold text-blue-600 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-300 dark:hover:bg-blue-900/30">
+                      {{ revBuscandoCandidatos() ? 'Buscando en ERP…' : 'Buscar candidatos ERP elegibles' }}
+                    </button>
                   }
                 </div>
 
-                @if (revCandidatos().length > 0) {
-                  <div class="max-h-32 space-y-1 overflow-y-auto rounded border border-gray-200 p-2 text-[11px]">
-                    @for (c of revCandidatos(); track c.pago_id) {
-                      <div class="flex items-center justify-between gap-2 rounded bg-gray-50 px-2 py-1 dark:bg-gray-800">
-                        <span>#{{ c.pago_id }} · {{ c.codigo_transaccion }} · {{ c.fecha_lima }} · S/ {{ c.monto_total | number:'1.2-2' }} · {{ c.confianza }}</span>
-                        <button type="button" [disabled]="c.anulado || c.ya_vinculado"
-                                (click)="seleccionarCandidatoRevision(c)"
-                                class="rounded bg-blue-600 px-2 py-0.5 text-white disabled:opacity-40">
-                          Seleccionar
+                <!-- 1. Selección visual del resultado (UX-HIST-001) -->
+                <div id="rev-opcion" tabindex="-1" class="space-y-2">
+                  <div class="text-[11px] font-semibold text-gray-700 dark:text-gray-200">1. Resultado de la revisión *</div>
+                  @if (!det.cabecera.regularizacion_tarjetas) {
+                    <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                      @for (op of opcionesRevisionPrincipales(); track op.id) {
+                        <button type="button"
+                                (click)="seleccionarOpcionRevision(op.id)"
+                                [disabled]="revEnvioBloqueado()"
+                                [class]="revOpcion() === op.id
+                                  ? 'rounded-xl border-2 border-brand-600 bg-brand-50 p-2.5 text-left transition dark:bg-brand-900/30'
+                                  : 'rounded-xl border border-gray-300 bg-white p-2.5 text-left transition hover:border-brand-400 dark:border-gray-600 dark:bg-gray-800'">
+                          <div class="text-xs font-bold text-gray-800 dark:text-white">{{ op.titulo }}</div>
+                          <div class="mt-0.5 text-[11px] text-gray-500 dark:text-gray-400">{{ op.descripcion }}</div>
                         </button>
+                      }
+                    </div>
+                  }
+                  <div class="flex flex-wrap gap-1.5">
+                    @for (op of opcionesRevisionSecundarias(); track op.id) {
+                      <button type="button"
+                              (click)="seleccionarOpcionRevision(op.id)"
+                              [disabled]="revEnvioBloqueado()"
+                              [class]="revOpcion() === op.id
+                                ? 'rounded-lg border-2 border-brand-600 bg-brand-50 px-2.5 py-1 text-[11px] font-bold text-brand-700 dark:bg-brand-900/30 dark:text-brand-200'
+                                : 'rounded-lg border border-gray-300 bg-white px-2.5 py-1 text-[11px] font-medium text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200'">
+                        {{ op.titulo }}
+                      </button>
+                    }
+                  </div>
+                  @if (revErroresCampos()['rev-opcion']) {
+                    <p class="text-[11px] font-semibold text-red-600 dark:text-red-400">{{ revErroresCampos()['rev-opcion'] }}</p>
+                  }
+                  @if (revOpcion() === 'INGRESO_FALTANTE') {
+                    <div class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+                      {{ avisoReciboFisicoNoAcredita }}
+                    </div>
+                  }
+                </div>
+
+                <!-- 2. Candidatos ERP elegibles con selección directa (UX-HIST-004) -->
+                @if (!det.cabecera.regularizacion_tarjetas && (revBusquedaErpEjecutada() || revOpcion() === 'CONCILIAR_ERP' || revCandidatos().length > 0)) {
+                  <div id="rev-candidatos-erp" tabindex="-1"
+                       class="space-y-1.5 rounded-lg border p-2.5 text-[11px]"
+                       [class]="revErroresCampos()['rev-candidatos-erp'] ? 'border-red-400 bg-red-50/40 dark:border-red-700' : 'border-gray-200 dark:border-gray-700'">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="font-semibold text-gray-700 dark:text-gray-200">
+                        Candidatos ERP elegibles ({{ revCandidatos().length }})
+                      </span>
+                      @if (revPagoErpId()) {
+                        <span class="flex items-center gap-1.5 rounded-full bg-blue-100 px-2 py-0.5 font-semibold text-blue-800 dark:bg-blue-900/40 dark:text-blue-200">
+                          Seleccionado: Pago #{{ revPagoErpId() }}
+                          <button type="button" (click)="quitarCandidatoRevision()" [disabled]="revEnvioBloqueado()"
+                                  class="ml-1 underline hover:text-blue-950">Quitar</button>
+                        </span>
+                      }
+                    </div>
+                    @if (revCandidatos().length > 0) {
+                      <div class="max-h-40 space-y-1 overflow-y-auto">
+                        @for (c of revCandidatos(); track c.pago_id) {
+                          <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg px-2.5 py-1.5"
+                               [class]="revPagoErpId() === c.pago_id
+                                 ? 'border border-blue-500 bg-blue-50 dark:bg-blue-900/30'
+                                 : 'bg-gray-50 dark:bg-gray-800'">
+                            <div class="space-y-0.5">
+                              <div class="font-mono font-semibold text-gray-800 dark:text-white">
+                                #{{ c.pago_id }} · {{ c.codigo_transaccion }} · {{ c.fecha_lima }} · S/ {{ c.monto_total | number:'1.2-2' }}
+                              </div>
+                              <div class="text-[10px] text-gray-500 dark:text-gray-400">
+                                {{ c.metodo_pago }} {{ c.comprobante ? '· Ref: ' + c.comprobante : '' }} · {{ c.confianza }}
+                                @if (c.anulado) { <span class="font-bold text-red-600"> (ANULADO)</span> }
+                                @if (c.ya_vinculado) { <span class="font-bold text-amber-600"> (YA VINCULADO)</span> }
+                              </div>
+                            </div>
+                            <button type="button"
+                                    [disabled]="c.anulado || c.ya_vinculado || revEnvioBloqueado()"
+                                    (click)="seleccionarCandidatoRevision(c)"
+                                    [class]="revPagoErpId() === c.pago_id
+                                      ? 'rounded bg-emerald-600 px-2.5 py-1 font-semibold text-white'
+                                      : 'rounded bg-blue-600 px-2.5 py-1 font-semibold text-white hover:bg-blue-700 disabled:opacity-40'">
+                              {{ revPagoErpId() === c.pago_id ? 'Seleccionado' : 'Seleccionar' }}
+                            </button>
+                          </div>
+                        }
                       </div>
+                    } @else if (revBusquedaErpEjecutada()) {
+                      <p class="text-gray-500 dark:text-gray-400">
+                        No se encontraron pagos digitales ERP equivalentes con los criterios actuales.
+                      </p>
+                    } @else {
+                      <p class="text-gray-500 dark:text-gray-400">
+                        Pulse <strong>Buscar candidatos ERP elegibles</strong> para seleccionar un pago directamente sin copiar IDs.
+                      </p>
+                    }
+                    @if (revErroresCampos()['rev-candidatos-erp']) {
+                      <p class="font-semibold text-red-600 dark:text-red-400">{{ revErroresCampos()['rev-candidatos-erp'] }}</p>
                     }
                   </div>
                 }
 
-                <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                  <select class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                          [value]="revEstado()" (change)="revEstado.set($any(asValue($event)))">
-                    @if (!det.cabecera.regularizacion_tarjetas) {
-                      <option value="RECONOCIDO_FALTANTE">RECONOCIDO_FALTANTE</option>
-                      <option value="CONCILIADO_EXISTENTE">CONCILIADO_EXISTENTE</option>
+                <!-- 3. Verificaciones contextuales humanas (nunca premarcadas) -->
+                <div class="space-y-1.5">
+                  <div class="text-[11px] font-semibold text-gray-700 dark:text-gray-200">
+                    2. Verificaciones confirmadas manualmente *
+                  </div>
+                  <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                    @for (v of verificacionesRequeridas(); track v.campo) {
+                      <label class="flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs"
+                             [class]="revErroresCampos()[v.idDom]
+                               ? 'border-red-400 bg-red-50 dark:border-red-700 dark:bg-red-900/20'
+                               : 'border-gray-200 bg-gray-50/60 dark:border-gray-700 dark:bg-gray-800/60'">
+                        <input type="checkbox"
+                               [id]="v.idDom"
+                               [checked]="revVerificaciones()[v.campo]"
+                               [disabled]="revEnvioBloqueado()"
+                               [attr.aria-invalid]="revErroresCampos()[v.idDom] ? 'true' : 'false'"
+                               [attr.aria-describedby]="revErroresCampos()[v.idDom] ? v.idDom + '-err' : null"
+                               (change)="actualizarVerificacion(v.campo, asChecked($event))"/>
+                        <span>{{ v.etiqueta }}</span>
+                      </label>
+                      @if (revErroresCampos()[v.idDom]) {
+                        <span [id]="v.idDom + '-err'" class="text-[11px] text-red-600 dark:text-red-400 sm:col-span-2">
+                          {{ revErroresCampos()[v.idDom] }}
+                        </span>
+                      }
                     }
-                    <option value="OBSERVADO">OBSERVADO</option>
-                    <option value="REGISTRADO_PENDIENTE">REGISTRADO_PENDIENTE</option>
-                    <option value="ANULADO">ANULADO</option>
-                  </select>
-                  @if (!det.cabecera.regularizacion_tarjetas) {
-                  <input type="number" placeholder="ID Pago ERP (si concilia)" [disabled]="revSaldoInicial()"
-                         class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="revPagoErpId() ?? ''" (input)="revPagoErpId.set(asNumberOrNull($event))"/>
-                  <input type="text" placeholder="Evidencia conciliación (obligatoria)"
-                         class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="revEvidencia()" (input)="revEvidencia.set(asValue($event))"/>
+                  </div>
+                </div>
+
+                <!-- 4. Observaciones adicionales / sustento obligatorio -->
+                <div class="space-y-1">
+                  <label for="rev-observaciones" class="block text-[11px] font-semibold text-gray-700 dark:text-gray-200">
+                    3. {{ sustentoRequeridoInfo().requerido ? 'Sustento detallado obligatorio (mín. ' + sustentoRequeridoInfo().minimoCaracteres + ' car.) *' : 'Observaciones adicionales (opcional)' }}
+                  </label>
+                  <textarea id="rev-observaciones"
+                            rows="2"
+                            [disabled]="revEnvioBloqueado()"
+                            [value]="revObservacionesAdicionales()"
+                            [attr.aria-invalid]="revErroresCampos()['rev-observaciones'] ? 'true' : 'false'"
+                            [attr.aria-describedby]="revErroresCampos()['rev-observaciones'] ? 'rev-observaciones-err' : null"
+                            [placeholder]="sustentoRequeridoInfo().requerido ? 'Describa el sustento documental que respalda esta decisión…' : 'Opcional: agregue contexto adicional si corresponde…'"
+                            (input)="revObservacionesAdicionales.set(asTextareaValue($event))"
+                            class="w-full rounded-lg border px-2.5 py-1.5 text-xs dark:bg-gray-700 dark:text-white"
+                            [class]="revErroresCampos()['rev-observaciones'] ? 'border-red-500 bg-red-50/40' : 'border-gray-300 dark:border-gray-600'"></textarea>
+                  @if (revErroresCampos()['rev-observaciones']) {
+                    <p id="rev-observaciones-err" class="text-[11px] font-semibold text-red-600 dark:text-red-400">
+                      {{ revErroresCampos()['rev-observaciones'] }}
+                    </p>
                   }
                 </div>
-                @if (!det.cabecera.regularizacion_tarjetas) {
-                <label class="flex items-center gap-2 text-xs">
-                  <input type="checkbox" [checked]="revSaldoInicial()" (change)="revSaldoInicial.set($any($event.target).checked)"/>
-                  Cubierto por saldo inicial / apertura (sin nuevo ingreso; exige evidencia detallada)
-                </label>
-                }
-                <input type="text" placeholder="Motivo obligatorio (mín. 5 car.)"
-                       class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                       [value]="revMotivo()" (input)="revMotivo.set(asValue($event))"/>
-                <div class="flex justify-end">
-                  <button type="button" (click)="aplicarRevision()"
-                          class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white">
-                    Confirmar cambio de estado
+
+                <!-- 5. Vista previa de evidencia y motivo generados automáticamente -->
+                <div class="space-y-1.5 rounded-lg border border-gray-200 bg-gray-50 p-2.5 text-[11px] dark:border-gray-700 dark:bg-gray-800/70">
+                  <div class="font-semibold text-gray-700 dark:text-gray-200">
+                    Vista previa del registro de auditoría (solo incluye verificaciones confirmadas)
+                  </div>
+                  <div>
+                    <span class="font-semibold text-gray-600 dark:text-gray-300">Motivo:</span>
+                    <span class="ml-1 text-gray-800 dark:text-gray-100">{{ evidenciaYMotivoGenerados().motivo }}</span>
+                  </div>
+                  @if (evidenciaYMotivoGenerados().evidencia) {
+                    <div>
+                      <span class="font-semibold text-gray-600 dark:text-gray-300">Evidencia:</span>
+                      <span class="ml-1 text-gray-800 dark:text-gray-100">{{ evidenciaYMotivoGenerados().evidencia }}</span>
+                    </div>
+                  }
+                </div>
+
+                <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  <button type="button" (click)="aplicarRevision(false)"
+                          [disabled]="revEnvioBloqueado()"
+                          class="rounded-lg border border-brand-600 px-3.5 py-2 text-xs font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:text-brand-300 dark:hover:bg-brand-900/30">
+                    {{ revEstadoEnvio() === 'procesando' ? 'Procesando…' : 'Confirmar revisión' }}
+                  </button>
+                  <button type="button" (click)="aplicarRevision(true)"
+                          [disabled]="revEnvioBloqueado()"
+                          class="rounded-lg bg-brand-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50">
+                    {{ revEstadoEnvio() === 'procesando' ? 'Procesando…' : 'Confirmar y siguiente pendiente' }}
                   </button>
                 </div>
               </div>
@@ -1035,7 +1274,11 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               <div class="font-bold">Historial de versiones ({{ det.versiones.length }})</div>
               @for (v of det.versiones; track v.id) {
                 <div class="rounded bg-gray-50 px-2.5 py-1.5 dark:bg-gray-800">
-                  <div>v{{ v.version_numero }} · {{ v.tipo_evento }} ({{ v.estado_anterior ?? '-' }} → {{ v.estado_nuevo }}) · {{ v.motivo }} · {{ v.actor_nombre ?? '-' }}</div>
+                  <div>
+                    v{{ v.version_numero }} · {{ v.tipo_evento }}
+                    ({{ v.estado_anterior ? etiquetaEstadoCodigo(v.estado_anterior) : '-' }} → {{ etiquetaEstadoCodigo(v.estado_nuevo) }})
+                    · {{ v.motivo }} · {{ v.actor_nombre ?? '-' }}
+                  </div>
                   @if (v.snapshot_antes && v.snapshot_despues) {
                     <div class="mt-0.5 font-mono text-[11px] text-gray-500">
                       Antes: total={{ v.snapshot_antes['total_general'] }} fecha={{ v.snapshot_antes['fecha_recibo'] }} → Después: total={{ v.snapshot_despues['total_general'] }} fecha={{ v.snapshot_despues['fecha_recibo'] }}
@@ -1130,12 +1373,86 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly edExcepcion = signal(false);
   readonly edExcepcionMotivo = signal('');
 
+  readonly avisoReciboFisicoNoAcredita = AVISO_RECIBO_FISICO_NO_ACREDITA_AUSENCIA;
+
+  // Estado de revisión UX-001 (modal inline, verificaciones humanas, evidencia auto y seguridad)
+  readonly revOpcion = signal<ResultadoRevisionOpcion>('INGRESO_FALTANTE');
   readonly revEstado = signal<EstadoReciboHistorico>('RECONOCIDO_FALTANTE');
   readonly revPagoErpId = signal<number | null>(null);
+  readonly revCandidatoSeleccionado = signal<CandidatoErpItem | null>(null);
   readonly revSaldoInicial = signal(false);
   readonly revEvidencia = signal('');
   readonly revMotivo = signal('');
+  readonly revObservacionesAdicionales = signal('');
+  readonly revVerificaciones = signal<VerificacionesRevision>(crearVerificacionesVacias());
   readonly revCandidatos = signal<CandidatoErpItem[]>([]);
+  readonly revBuscandoCandidatos = signal(false);
+  readonly revBusquedaErpEjecutada = signal(false);
+  readonly revEstadoEnvio = signal<EstadoEnvioRevision>('inactivo');
+  readonly revMensajeEstado = signal<string | null>(null);
+  readonly revErroresCampos = signal<Record<string, string>>({});
+  readonly modalError = signal<string | null>(null);
+  readonly modalMensajeOk = signal<string | null>(null);
+  readonly verificandoPersistencia = signal(false);
+  private revSnapshotPrevio: SnapshotRevisionPrevia | null = null;
+  private revPayloadEsperado: {
+    nuevoEstado: EstadoReciboHistorico;
+    pagoErpVinculadoId: number | null;
+    saldoInicialCubierto: boolean;
+  } | null = null;
+
+  readonly revEnvioBloqueado = computed(
+    () => this.revEstadoEnvio() === 'procesando' || this.revEstadoEnvio() === 'incierto' || this.guardando(),
+  );
+
+  readonly opcionesRevisionDisponibles = computed(() =>
+    obtenerOpcionesRevision(Boolean(this.detalleActual()?.cabecera.regularizacion_tarjetas)),
+  );
+  readonly opcionesRevisionPrincipales = computed(() =>
+    this.opcionesRevisionDisponibles().filter(o => o.grupo === 'principal'),
+  );
+  readonly opcionesRevisionSecundarias = computed(() =>
+    this.opcionesRevisionDisponibles().filter(o => o.grupo === 'secundario'),
+  );
+  readonly verificacionesRequeridas = computed(() =>
+    obtenerVerificacionesRequeridas(
+      this.revOpcion(),
+      Boolean(this.detalleActual()?.cabecera.regularizacion_tarjetas),
+    ),
+  );
+  readonly sustentoRequeridoInfo = computed(() => {
+    const det = this.detalleActual();
+    if (!det) return { requerido: false, minimoCaracteres: 0, motivo: null };
+    return requiereSustentoDetallado(this.revOpcion(), det.cabecera);
+  });
+  readonly evidenciaYMotivoGenerados = computed(() => {
+    const det = this.detalleActual();
+    if (!det) return { evidencia: null, motivo: '', verificacionesConfirmadas: [] as string[] };
+    return generarEvidenciaYMotivoRevision({
+      cabecera: det.cabecera,
+      detalle: det.detalle,
+      opcion: this.revOpcion(),
+      verificaciones: this.revVerificaciones(),
+      candidatoErp: this.revCandidatoSeleccionado(),
+      pagoErpId: this.revPagoErpId(),
+      observacionesAdicionales: this.revObservacionesAdicionales(),
+    });
+  });
+  readonly indicadoresPagina = computed(() => {
+    const items = this.listaRecibos();
+    return {
+      pendientes: items.filter(r => r.estado === 'REGISTRADO_PENDIENTE' || r.estado === 'BORRADOR').length,
+      observados: items.filter(r => r.estado === 'OBSERVADO').length,
+      conciliados: items.filter(r => r.estado === 'CONCILIADO_EXISTENTE').length,
+      reconocidos: items.filter(r => r.estado === 'RECONOCIDO_FALTANTE').length,
+    };
+  });
+  readonly pendientesRestantesEnPagina = computed(() => {
+    const actualId = this.detalleActual()?.cabecera.id;
+    return this.listaRecibos().filter(
+      r => r.id !== actualId && (r.estado === 'REGISTRADO_PENDIENTE' || r.estado === 'OBSERVADO'),
+    ).length;
+  });
 
   // Panel de avance y configuración
   readonly panelModoFecha = signal<'original' | 'digitacion'>('original');
@@ -1393,20 +1710,93 @@ export class RecibosHistoricosComponent implements OnInit {
     void this.buscarRecibos(false);
   }
 
-  async abrirDetalle(id: number): Promise<void> {
+  async abrirDetalle(id: number, preservarMensajeOk = false): Promise<void> {
     this.errorGlobal.set(null);
+    this.modalError.set(null);
+    if (!preservarMensajeOk) {
+      this.modalMensajeOk.set(null);
+    }
     this.modoEdicionDetalle.set(false);
     this.revCandidatos.set([]);
+    this.revBusquedaErpEjecutada.set(false);
+    this.revCandidatoSeleccionado.set(null);
+    this.revVerificaciones.set(crearVerificacionesVacias());
+    this.revObservacionesAdicionales.set('');
+    this.revErroresCampos.set({});
+    this.revEstadoEnvio.set('inactivo');
+    this.revMensajeEstado.set(null);
+    this.revSnapshotPrevio = null;
+    this.revPayloadEsperado = null;
     try {
       const d = await this.svc.obtenerDetalle(id);
       this.detalleActual.set(d);
+      const opcionInicial = obtenerOpcionInicialDesdeCabecera(d.cabecera);
+      this.aplicarOpcionInterna(opcionInicial);
       this.revMotivo.set('');
-      this.revEstado.set(d.cabecera.regularizacion_tarjetas ? 'OBSERVADO' : 'RECONOCIDO_FALTANTE');
       this.revEvidencia.set(d.cabecera.evidencia_conciliacion ?? '');
       this.revPagoErpId.set(d.cabecera.pago_erp_vinculado_id);
-      this.revSaldoInicial.set(Boolean(d.cabecera.saldo_inicial_cubierto));
+      this.revSaldoInicial.set(
+        d.cabecera.regularizacion_tarjetas ? false : Boolean(d.cabecera.saldo_inicial_cubierto),
+      );
     } catch (e) {
-      this.errorGlobal.set(e instanceof Error ? e.message : 'Error abriendo detalle.');
+      const msg = e instanceof Error ? e.message : 'Error abriendo detalle.';
+      if (this.detalleActual()) {
+        this.modalError.set(msg);
+      } else {
+        this.errorGlobal.set(msg);
+      }
+    }
+  }
+
+  cerrarModalDetalle(): void {
+    if (this.revEnvioBloqueado()) return;
+    this.detalleActual.set(null);
+    this.modalError.set(null);
+    this.modalMensajeOk.set(null);
+    this.revErroresCampos.set({});
+    this.revEstadoEnvio.set('inactivo');
+  }
+
+  onModalKeydown(ev: KeyboardEvent): void {
+    if (ev.key === 'Escape') {
+      ev.preventDefault();
+      this.cerrarModalDetalle();
+      return;
+    }
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && this.auth.esAdmin() && !this.modoEdicionDetalle()) {
+      ev.preventDefault();
+      void this.aplicarRevision(false);
+    }
+  }
+
+  seleccionarOpcionRevision(opcion: ResultadoRevisionOpcion): void {
+    if (this.revEnvioBloqueado()) return;
+    this.aplicarOpcionInterna(opcion);
+    this.revErroresCampos.set({});
+    this.modalError.set(null);
+    this.revEstadoEnvio.set('inactivo');
+  }
+
+  private aplicarOpcionInterna(opcion: ResultadoRevisionOpcion): void {
+    const cfg = obtenerConfigOpcionRevision(opcion);
+    this.revOpcion.set(opcion);
+    this.revEstado.set(cfg.estadoTecnico);
+    this.revSaldoInicial.set(cfg.saldoInicialCubierto);
+    if (opcion !== 'CONCILIAR_ERP') {
+      this.revPagoErpId.set(null);
+      this.revCandidatoSeleccionado.set(null);
+    }
+  }
+
+  actualizarVerificacion(campo: keyof VerificacionesRevision, valor: boolean): void {
+    this.revVerificaciones.update(v => ({ ...v, [campo]: valor }));
+    const idDom = this.verificacionesRequeridas().find(d => d.campo === campo)?.idDom;
+    if (idDom && valor && this.revErroresCampos()[idDom]) {
+      this.revErroresCampos.update(err => {
+        const copy = { ...err };
+        delete copy[idDom];
+        return copy;
+      });
     }
   }
 
@@ -1420,6 +1810,7 @@ export class RecibosHistoricosComponent implements OnInit {
   iniciarEdicionDetalle(): void {
     const det = this.detalleActual();
     if (!det) return;
+    this.modalError.set(null);
     const activar = !this.modoEdicionDetalle();
     this.modoEdicionDetalle.set(activar);
     if (activar) {
@@ -1442,7 +1833,8 @@ export class RecibosHistoricosComponent implements OnInit {
   async guardarEdicionDetalle(): Promise<void> {
     const det = this.detalleActual();
     if (!det || this.guardando()) return;
-    this.errorGlobal.set(null);
+    this.modalError.set(null);
+    this.modalMensajeOk.set(null);
     this.guardando.set(true);
     try {
       const cab = det.cabecera;
@@ -1472,20 +1864,21 @@ export class RecibosHistoricosComponent implements OnInit {
         expected_updated_at: cab.updated_at,
       });
       this.modoEdicionDetalle.set(false);
-      this.mensajeOk.set(
-        `Recibo #${cab.id} actualizado a v${res.version_actual}${res.requiere_nueva_revision ? ' (devuelto a REGISTRADO_PENDIENTE para nueva revisión)' : ''}.`,
-      );
-      await this.abrirDetalle(cab.id);
+      const okMsg = `Recibo #${cab.id} actualizado a v${res.version_actual}${res.requiere_nueva_revision ? ' (devuelto a Pendiente de revisión para nueva validación)' : ''}.`;
+      this.modalMensajeOk.set(okMsg);
+      this.mensajeOk.set(okMsg);
+      await this.abrirDetalle(cab.id, true);
       await this.buscarRecibos(false);
     } catch (e) {
-      this.errorGlobal.set(e instanceof Error ? e.message : 'Error guardando edición.');
+      this.modalError.set(e instanceof Error ? e.message : 'Error guardando edición.');
     } finally {
       this.guardando.set(false);
     }
   }
 
   async buscarCandidatosRevision(cab: ReciboHistoricoResumen): Promise<void> {
-    this.errorGlobal.set(null);
+    this.modalError.set(null);
+    this.revBuscandoCandidatos.set(true);
     try {
       const res = await this.svc.buscarCandidatosErp({
         talonario_id: cab.talonario_id,
@@ -1498,37 +1891,202 @@ export class RecibosHistoricosComponent implements OnInit {
         referencia_bancaria: null,
       });
       this.revCandidatos.set(res.candidatos_erp);
+      this.revBusquedaErpEjecutada.set(true);
     } catch (e) {
-      this.errorGlobal.set(e instanceof Error ? e.message : 'Error buscando candidatos ERP.');
+      this.modalError.set(e instanceof Error ? e.message : 'Error buscando candidatos ERP.');
+    } finally {
+      this.revBuscandoCandidatos.set(false);
     }
   }
 
   seleccionarCandidatoRevision(c: CandidatoErpItem): void {
-    this.revEstado.set('CONCILIADO_EXISTENTE');
-    this.revSaldoInicial.set(false);
+    if (this.revEnvioBloqueado() || c.anulado || c.ya_vinculado) return;
+    this.aplicarOpcionInterna('CONCILIAR_ERP');
+    this.revCandidatoSeleccionado.set(c);
     this.revPagoErpId.set(c.pago_id);
-    this.revEvidencia.set(`Pago ERP ${c.codigo_transaccion} (${c.fecha_lima}, S/ ${c.monto_total})`);
+    this.revErroresCampos.update(err => {
+      const copy = { ...err };
+      delete copy['rev-candidatos-erp'];
+      return copy;
+    });
+    this.modalError.set(null);
   }
 
-  async aplicarRevision(): Promise<void> {
+  quitarCandidatoRevision(): void {
+    if (this.revEnvioBloqueado()) return;
+    this.revCandidatoSeleccionado.set(null);
+    this.revPagoErpId.set(null);
+  }
+
+  async aplicarRevision(continuarSiguiente = false): Promise<void> {
     const det = this.detalleActual();
-    if (!det) return;
-    this.errorGlobal.set(null);
+    if (!det || this.revEstadoEnvio() === 'procesando' || this.revEstadoEnvio() === 'incierto') return;
+
+    this.modalError.set(null);
+    this.modalMensajeOk.set(null);
+    this.revMensajeEstado.set(null);
+
+    const generado = this.evidenciaYMotivoGenerados();
+    const validacion = validarRevisionFrontend({
+      esAdmin: this.auth.esAdmin(),
+      cabecera: det.cabecera,
+      opcion: this.revOpcion(),
+      verificaciones: this.revVerificaciones(),
+      pagoErpId: this.revPagoErpId(),
+      candidatoErp: this.revCandidatoSeleccionado(),
+      observacionesAdicionales: this.revObservacionesAdicionales(),
+      evidenciaGenerada: generado.evidencia,
+      motivoGenerado: generado.motivo,
+    });
+
+    if (!validacion.valido) {
+      this.revErroresCampos.set(validacion.erroresPorCampo);
+      this.revEstadoEnvio.set('rechazado');
+      this.modalError.set(validacion.mensajeResumen ?? 'Complete las verificaciones y datos requeridos.');
+      if (validacion.primerCampoInvalido) {
+        this.enfocarElemento(validacion.primerCampoInvalido);
+      }
+      return;
+    }
+
+    const cfg = obtenerConfigOpcionRevision(this.revOpcion());
+    const pagoErpVinculadoId = this.revOpcion() === 'CONCILIAR_ERP' ? this.revPagoErpId() : null;
+    const saldoInicialCubierto = cfg.saldoInicialCubierto;
+    const esReg = Boolean(det.cabecera.regularizacion_tarjetas);
+
+    this.revErroresCampos.set({});
+    this.revEvidencia.set(generado.evidencia ?? '');
+    this.revMotivo.set(generado.motivo);
+    this.revSnapshotPrevio = {
+      reciboId: det.cabecera.id,
+      versionActual: det.cabecera.version_actual,
+      updatedAt: det.cabecera.updated_at,
+      estado: det.cabecera.estado,
+      pagoErpVinculadoId: det.cabecera.pago_erp_vinculado_id,
+      saldoInicialCubierto: Boolean(det.cabecera.saldo_inicial_cubierto),
+    };
+    this.revPayloadEsperado = {
+      nuevoEstado: cfg.estadoTecnico,
+      pagoErpVinculadoId,
+      saldoInicialCubierto,
+    };
+
+    this.revEstadoEnvio.set('procesando');
     try {
-      await this.svc.revisarEstado({
+      const res = await this.svc.revisarEstado({
         recibo_id: det.cabecera.id,
-        nuevo_estado: this.revEstado(),
-        motivo: this.revMotivo(),
-        pago_erp_vinculado_id: this.revSaldoInicial() ? null : this.revPagoErpId(),
-        saldo_inicial_cubierto: this.revSaldoInicial(),
-        evidencia_conciliacion: this.revEvidencia() || null,
+        nuevo_estado: cfg.estadoTecnico,
+        motivo: generado.motivo,
+        pago_erp_vinculado_id: pagoErpVinculadoId,
+        saldo_inicial_cubierto: saldoInicialCubierto,
+        evidencia_conciliacion: esReg ? null : (generado.evidencia || null),
         expected_updated_at: det.cabecera.updated_at,
       });
-      await this.abrirDetalle(det.cabecera.id);
+
+      this.revEstadoEnvio.set('confirmado');
+      const okMsg = `Revisión confirmada: ${det.cabecera.serie_fisica}-${det.cabecera.numero_fisico} → ${obtenerEtiquetaEstado(res.estado, { saldoInicialCubierto, pagoErpVinculadoId })} (v${res.version_actual}).`;
+      this.mensajeOk.set(okMsg);
+      this.modalMensajeOk.set(okMsg);
+
       await this.buscarRecibos(false);
+      if (continuarSiguiente) {
+        const siguienteId = buscarSiguientePendienteId(this.listaRecibos(), det.cabecera.id);
+        if (siguienteId !== null) {
+          await this.abrirDetalle(siguienteId, true);
+          this.modalMensajeOk.set(`${okMsg} Continuando con el siguiente recibo pendiente.`);
+          return;
+        }
+        await this.abrirDetalle(det.cabecera.id, true);
+        this.modalMensajeOk.set(`${okMsg} No quedan más recibos pendientes en esta página.`);
+        return;
+      }
+      await this.abrirDetalle(det.cabecera.id, true);
+      this.revEstadoEnvio.set('confirmado');
     } catch (e) {
-      this.errorGlobal.set(e instanceof Error ? e.message : 'Error aplicando revisión.');
+      const msg = e instanceof Error ? e.message : 'Error aplicando revisión.';
+      if (esErrorDeRedOCierreIncertidumbre(msg)) {
+        this.revEstadoEnvio.set('incierto');
+        this.revMensajeEstado.set(
+          'Se perdió la respuesta del servidor. Verifique el estado persistido antes de reenviar para evitar duplicados o conflictos.',
+        );
+        this.modalError.set(null);
+      } else {
+        this.revEstadoEnvio.set('rechazado');
+        this.modalError.set(msg);
+      }
     }
+  }
+
+  async verificarEstadoPersistidoRevision(): Promise<void> {
+    const det = this.detalleActual();
+    const previo = this.revSnapshotPrevio;
+    const esperado = this.revPayloadEsperado;
+    if (!det || !previo || !esperado || this.verificandoPersistencia()) return;
+
+    this.verificandoPersistencia.set(true);
+    this.modalError.set(null);
+    try {
+      const actual = await this.svc.obtenerDetalle(previo.reciboId);
+      const resultado = evaluarPersistenciaRevision(previo, actual.cabecera, esperado);
+      this.detalleActual.set(actual);
+      if (resultado === 'confirmado') {
+        this.revEstadoEnvio.set('confirmado');
+        this.revMensajeEstado.set(null);
+        const okMsg = `Verificación completada: el cambio SÍ se guardó en el servidor (${actual.cabecera.serie_fisica}-${actual.cabecera.numero_fisico}, v${actual.cabecera.version_actual}).`;
+        this.modalMensajeOk.set(okMsg);
+        this.mensajeOk.set(okMsg);
+        await this.buscarRecibos(false);
+      } else if (resultado === 'conflicto_concurrente') {
+        this.revEstadoEnvio.set('rechazado');
+        this.revMensajeEstado.set(null);
+        this.modalError.set(
+          `El recibo fue modificado a v${actual.cabecera.version_actual} con un estado distinto (${obtenerEtiquetaEstado(actual.cabecera.estado, { saldoInicialCubierto: actual.cabecera.saldo_inicial_cubierto, pagoErpVinculadoId: actual.cabecera.pago_erp_vinculado_id })}). Revise los datos actualizados antes de volver a enviar.`,
+        );
+        await this.buscarRecibos(false);
+      } else {
+        this.revEstadoEnvio.set('inactivo');
+        this.revMensajeEstado.set(null);
+        this.modalError.set(
+          'Verificación completada: el cambio NO se registró en el servidor. Sus datos se conservaron; puede intentar confirmar nuevamente.',
+        );
+      }
+    } catch (e) {
+      this.modalError.set(
+        e instanceof Error
+          ? `No se pudo verificar el estado persistido: ${e.message}`
+          : 'No se pudo verificar el estado persistido.',
+      );
+    } finally {
+      this.verificandoPersistencia.set(false);
+    }
+  }
+
+  etiquetaEstado(cab: ReciboHistoricoResumen): string {
+    return obtenerEtiquetaEstado(cab.estado, {
+      saldoInicialCubierto: cab.saldo_inicial_cubierto,
+      pagoErpVinculadoId: cab.pago_erp_vinculado_id,
+    });
+  }
+
+  etiquetaEstadoCodigo(codigo: string): string {
+    return obtenerEtiquetaEstado(codigo as EstadoReciboHistorico);
+  }
+
+  badgeClaseEstado(cab: ReciboHistoricoResumen): string {
+    return obtenerBadgeClaseEstado(cab.estado, cab.saldo_inicial_cubierto);
+  }
+
+  asTextareaValue(ev: Event): string {
+    return (ev.target as HTMLTextAreaElement).value;
+  }
+
+  private enfocarElemento(idDom: string): void {
+    setTimeout(() => {
+      const el = typeof document !== 'undefined' ? document.getElementById(idDom) : null;
+      if (el && typeof el.focus === 'function') {
+        el.focus();
+      }
+    }, 0);
   }
 
   async cargarPanelAvance(): Promise<void> {
