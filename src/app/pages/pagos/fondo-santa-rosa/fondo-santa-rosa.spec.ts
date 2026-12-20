@@ -54,11 +54,17 @@ const responder = async <T>(accion: string, datos?: object): Promise<T> => respu
 describe('FIN-005 Fondo Santa Rosa', () => {
   let servicio: jasmine.SpyObj<FondoSantaRosaService>;
   let excel: jasmine.SpyObj<ExcelExportService>;
-  const montar = async (habilitado = false) => {
+  const montar = async (habilitado = false, instalacionPasiva = false) => {
     servicio = jasmine.createSpyObj('FondoSantaRosaService', ['acceso', 'llamar']);
     excel = jasmine.createSpyObj('ExcelExportService', ['exportar']);
-    servicio.acceso.and.resolveTo({ consultar: true, registrar: true, aprobar: false, habilitado });
-    servicio.llamar.and.callFake(responder);
+    servicio.acceso.and.resolveTo({ consultar: true, registrar: !instalacionPasiva, aprobar: false, habilitado });
+    const saldos = panel.saldos.map(x => ({ ...x, saldo: null, confirmadas: 0, custodias: 0, movimientos: 0 }));
+    servicio.llamar.and.callFake(async <T>(accion: string, datos?: object): Promise<T> => {
+      if (!instalacionPasiva) return responder<T>(accion, datos);
+      if (accion === 'panel') return { ...panel, revision: '0', custodias: [], origenes: [], saldos } as T;
+      if (accion === 'saldo_corte') return saldos as T;
+      return [] as T;
+    });
     TestBed.configureTestingModule({ providers: [
       { provide: FondoSantaRosaService, useValue: servicio }, { provide: ExcelExportService, useValue: excel },
     ] });
@@ -77,6 +83,23 @@ describe('FIN-005 Fondo Santa Rosa', () => {
     expect(page.textContent).toContain('1,100.00');
     expect([...page.querySelectorAll('button')].find(x => x.textContent?.trim() === 'Preparar apertura')?.disabled).toBeTrue();
     await foto('01_resumen');
+  });
+
+  it('muestra saldo pendiente para ambas monedas en una instalación pasiva vacía', async () => {
+    const f = await montar(false, true);
+    const page: HTMLElement = f.nativeElement;
+    for (const moneda of ['PEN', 'USD']) {
+      const tarjeta = page.querySelector('[aria-label="Saldo ' + moneda + '"]');
+      expect(tarjeta?.textContent).toContain('Saldo pendiente de confirmar');
+      expect(tarjeta?.textContent).toContain('Sin movimientos confirmados');
+      expect(tarjeta?.textContent).not.toContain('0.00');
+    }
+    expect(f.componentInstance.puedeRegistrar()).toBeFalse();
+    expect(page.querySelectorAll('nav button').length).toBe(7);
+    await foto('08_instalacion_pasiva');
+    f.componentInstance.vista.set('reportes');
+    f.detectChanges();
+    expect(page.textContent).toContain('Sin registros en el período.');
   });
 
   it('distingue recaudación, recuento, egreso y evidencias en las vistas', async () => {

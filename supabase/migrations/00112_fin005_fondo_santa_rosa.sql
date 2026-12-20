@@ -6,6 +6,14 @@ CREATE SCHEMA fin005_privado;
 REVOKE ALL ON SCHEMA fin005_privado FROM PUBLIC, anon, authenticated;
 GRANT USAGE ON SCHEMA fin005_privado TO authenticated;
 
+CREATE FUNCTION fin005_privado.clave_referencia(p_texto text) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT SET search_path='' AS $$
+  SELECT lower(regexp_replace(
+    btrim(regexp_replace(translate(normalize(p_texto,NFC),U&'\00A0\202F\2010\2011\2012\2013\2014','  -----'),
+      '[[:space:]]+',' ','g')),
+    ' *([/.:\-]) *',E'\\1','g'))
+$$;
+
 CREATE TABLE fin005_privado.control (
   singleton boolean PRIMARY KEY CHECK (singleton),
   habilitado boolean NOT NULL DEFAULT false,
@@ -51,8 +59,10 @@ CREATE TABLE fin005_privado.recuentos (
   nuevo_declarado numeric(14,2) NOT NULL CHECK (nuevo_declarado>=0 AND nuevo_declarado<=contado),
   diferencia numeric(14,2) GENERATED ALWAYS AS (contado-esperado-nuevo_declarado) STORED,
   observaciones text,
-  UNIQUE(custodia, origen, desde, hasta),
-  UNIQUE(custodia, referencia)
+  UNIQUE(custodia, origen, desde, hasta)
+);
+CREATE UNIQUE INDEX fin005_referencia_recuento ON fin005_privado.recuentos(
+  custodia, fin005_privado.clave_referencia(referencia)
 );
 
 CREATE TABLE fin005_privado.documentos (
@@ -83,7 +93,7 @@ CREATE TABLE fin005_privado.documentos (
   CHECK (aprobador IS NULL OR aprobador<>responsable)
 );
 CREATE UNIQUE INDEX fin005_referencia_en_origen ON fin005_privado.documentos(
-  coalesce(origen,0), (CASE WHEN origen IS NULL THEN custodia ELSE 0 END), referencia
+  coalesce(origen,0), (CASE WHEN origen IS NULL THEN custodia ELSE 0 END), fin005_privado.clave_referencia(referencia)
 );
 CREATE UNIQUE INDEX fin005_apertura_por_custodia ON fin005_privado.documentos(custodia)
   WHERE tipo='APERTURA' AND estado<>'ANULADO';
@@ -136,11 +146,6 @@ ALTER TABLE fin005_privado.eventos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE fin005_privado.solicitudes ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON ALL TABLES IN SCHEMA fin005_privado FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA fin005_privado FROM PUBLIC, anon, authenticated;
-
-CREATE FUNCTION fin005_privado.referencia(p_texto text) RETURNS text
-LANGUAGE sql IMMUTABLE SET search_path='' AS $$
-  SELECT lower(regexp_replace(btrim(p_texto),'[[:space:]]+',' ','g'))
-$$;
 
 CREATE FUNCTION fin005_privado.importe(p_texto text, p_min numeric) RETURNS numeric
 LANGUAGE plpgsql IMMUTABLE SET search_path='' AS $$
@@ -276,7 +281,7 @@ DECLARE
   v_origen bigint := (p_datos->>'origen')::bigint;
   v_efectiva date := (p_datos->>'efectiva')::date;
   v_desde date;
-  v_referencia text := fin005_privado.referencia(p_datos->>'referencia');
+  v_referencia text := p_datos->>'referencia';
   v_concepto text := btrim(p_datos->>'concepto');
   v_beneficiario text := nullif(btrim(p_datos->>'beneficiario'),'');
   v_observaciones text := nullif(btrim(p_datos->>'observaciones'),'');
@@ -312,6 +317,7 @@ BEGIN
   IF v_efectiva IS NULL OR v_efectiva>(statement_timestamp() AT TIME ZONE 'America/Lima')::date
     OR v_desde>v_efectiva OR v_efectiva-v_desde>366 OR p_tipo<>'CONSOLIDADO' AND v_desde<>v_efectiva
     OR coalesce(length(v_referencia),0) NOT BETWEEN 2 AND 160
+    OR length(fin005_privado.clave_referencia(v_referencia))<2
     OR coalesce(length(v_concepto),0) NOT BETWEEN 3 AND 200
     OR length(v_beneficiario)>200 OR length(v_observaciones)>1000 THEN
     RAISE EXCEPTION 'Revise las fechas y los campos documentales.' USING ERRCODE='22023';
@@ -352,7 +358,7 @@ DECLARE
   v_origen bigint := (p_datos->>'origen')::bigint;
   v_desde date := (p_datos->>'desde')::date;
   v_hasta date := (p_datos->>'efectiva')::date;
-  v_referencia text := fin005_privado.referencia(p_datos->>'referencia');
+  v_referencia text := p_datos->>'referencia';
   v_observaciones text := nullif(btrim(p_datos->>'observaciones'),'');
   v_nuevo numeric := fin005_privado.importe(coalesce(p_datos->>'nuevo','0'),0);
   v_contado numeric := fin005_privado.importe(p_datos->>'contado',0);
@@ -360,6 +366,7 @@ BEGIN
   IF v_desde IS NULL OR v_hasta IS NULL OR v_hasta<v_desde OR v_hasta-v_desde>366
     OR v_hasta>(statement_timestamp() AT TIME ZONE 'America/Lima')::date
     OR v_nuevo>v_contado OR coalesce(length(v_referencia),0) NOT BETWEEN 2 AND 160
+    OR length(fin005_privado.clave_referencia(v_referencia))<2
     OR length(v_observaciones)>1000
     OR NOT EXISTS (SELECT 1 FROM fin005_privado.custodias WHERE id=v_custodia AND medio='EFECTIVO') THEN
     RAISE EXCEPTION 'Indique la custodia de efectivo, un período válido y la evidencia del recuento.' USING ERRCODE='22023';
@@ -445,6 +452,8 @@ DECLARE
   v_permiso fin005_privado.responsables%ROWTYPE;
   v_previa fin005_privado.solicitudes%ROWTYPE;
   v_habilitado boolean;
+  v_revision bigint;
+  v_consulta_instalacion boolean := false;
   v_id bigint;
   v_entidad text := 'MOVIMIENTO';
   v_evidencia text;
@@ -454,17 +463,37 @@ BEGIN
     SELECT r.* INTO v_permiso FROM fin005_privado.responsables r
     JOIN public.perfiles p ON p.id=r.usuario AND p.activo WHERE r.usuario=v_actor;
   END IF;
-  SELECT habilitado INTO STRICT v_habilitado FROM fin005_privado.control WHERE singleton;
+  SELECT habilitado,revision INTO STRICT v_habilitado,v_revision FROM fin005_privado.control WHERE singleton;
+  IF v_permiso.consultar IS DISTINCT FROM true AND NOT v_habilitado AND v_revision=0 THEN
+    SELECT EXISTS (SELECT 1 FROM public.perfiles p WHERE p.id=v_actor AND p.activo AND p.rol::text='Administrador')
+      AND NOT EXISTS (SELECT 1 FROM fin005_privado.responsables)
+      AND NOT EXISTS (SELECT 1 FROM fin005_privado.custodias)
+      AND NOT EXISTS (SELECT 1 FROM fin005_privado.origenes)
+    INTO v_consulta_instalacion;
+  END IF;
   IF p_accion='acceso' THEN
-    RETURN jsonb_build_object('consultar',coalesce(v_permiso.consultar,false),
+    RETURN jsonb_build_object('consultar',v_consulta_instalacion OR coalesce(v_permiso.consultar,false),
       'registrar',coalesce(v_permiso.registrar,false),'aprobar',coalesce(v_permiso.aprobar,false),
       'habilitado',v_habilitado AND coalesce(v_permiso.consultar,false));
   END IF;
-  IF v_permiso.consultar IS DISTINCT FROM true THEN
+  IF v_permiso.consultar IS DISTINCT FROM true AND NOT v_consulta_instalacion THEN
     RAISE EXCEPTION 'El Fondo Santa Rosa requiere un permiso independiente.' USING ERRCODE='42501';
   END IF;
   IF jsonb_typeof(p_datos) IS DISTINCT FROM 'object' OR pg_column_size(p_datos)>9000 THEN
     RAISE EXCEPTION 'Datos incorrectos para el Fondo Santa Rosa.' USING ERRCODE='22023';
+  END IF;
+  IF v_consulta_instalacion THEN
+    -- La verificación de instalación no consulta ni expone datos operativos del fondo.
+    IF p_accion IN ('panel','saldo_corte') THEN
+      v_respuesta:='[{"moneda":"PEN","saldo":null,"custodias":0,"confirmadas":0,"movimientos":0},
+                     {"moneda":"USD","saldo":null,"custodias":0,"confirmadas":0,"movimientos":0}]'::jsonb;
+      IF p_accion='saldo_corte' THEN RETURN v_respuesta; END IF;
+      RETURN jsonb_build_object('fecha_lima',(statement_timestamp() AT TIME ZONE 'America/Lima')::date,
+        'revision',v_revision::text,'custodias','[]'::jsonb,'origenes','[]'::jsonb,'saldos',v_respuesta);
+    ELSIF p_accion IN ('listado','reportes','auditoria') THEN
+      RETURN '[]'::jsonb;
+    END IF;
+    RAISE EXCEPTION 'La verificación de instalación solo permite consultar el estado vacío.' USING ERRCODE='42501';
   END IF;
   IF p_accion IN ('panel','listado','reportes','auditoria','saldo_corte') THEN
     RETURN fin005_privado.leer(p_accion,p_datos);
