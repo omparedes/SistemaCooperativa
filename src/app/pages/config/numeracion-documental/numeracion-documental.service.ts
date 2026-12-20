@@ -4,7 +4,7 @@ import { SUPABASE_CLIENT } from '../../../core/services/supabase.client';
 export type AlcanceSerie = 'COMUN' | 'SOCIO' | 'INQUILINO' | 'MIXTO';
 export type EstadoSerie = 'BORRADOR' | 'ACTIVA' | 'INACTIVA' | 'ARCHIVADA';
 export type ReglaEjercicio = 'FECHA_EMISION_SERVIDOR' | 'FECHA_PAGO';
-export type PoliticaRectificacion = 'CONSERVAR_VINCULO' | 'REQUIERE_REEMPLAZO_EXPRESO';
+export type PoliticaRectificacion = 'CONSERVAR_VINCULO';
 
 export interface SerieConfigItem {
   id: number;
@@ -42,6 +42,10 @@ export interface EventoNumeracion {
 
 export interface PanelNumeracion {
   habilitado: boolean;
+  instalada?: boolean;
+  preparada?: boolean;
+  vigente_hoy?: boolean;
+  habilitada_efectiva?: boolean;
   regla_ejercicio: ReglaEjercicio;
   revision: number;
   updated_at: string;

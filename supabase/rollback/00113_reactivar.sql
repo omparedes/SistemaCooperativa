@@ -1,10 +1,11 @@
--- Reactiva FIN-006 únicamente con autorización expresa y al menos una serie ACTIVA.
+-- Reactiva FIN-006 únicamente con autorización expresa y cobertura de series ACTIVA y vigente en America/Lima.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 DO $$
 BEGIN
-  IF NOT EXISTS (SELECT 1 FROM fin006_privado.series_config WHERE estado = 'ACTIVA') THEN
-    RAISE EXCEPTION 'No existe ninguna serie ACTIVA en fin006_privado.series_config para reactivar FIN-006.';
+  IF NOT fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()) THEN
+    RAISE EXCEPTION 'No se puede reactivar FIN-006 en fecha % (America/Lima): faltan series ACTIVAS vigentes con cobertura completa y política CONSERVAR_VINCULO.',
+      fin006_privado.fecha_actual_lima();
   END IF;
 END
 $$;
@@ -15,6 +16,6 @@ WITH cambio AS (
   RETURNING singleton
 )
 INSERT INTO fin006_privado.eventos (entidad, accion, evidencia)
-SELECT 'CONTROL', 'REACTIVAR', 'Reactivación autorizada de FIN-006'
+SELECT 'CONTROL', 'REACTIVAR', 'Reactivación autorizada de FIN-006 con cobertura vigente verificada'
 FROM cambio;
 COMMIT;

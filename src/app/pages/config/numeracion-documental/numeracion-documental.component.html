@@ -53,8 +53,10 @@
         <p class="mt-1 text-sm font-bold text-gray-800 dark:text-white">{{ p.regla_ejercicio }}</p>
       </div>
       <div class="rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
-        <p class="text-xs font-medium text-gray-500 dark:text-gray-400">Ejercicios configurados</p>
-        <p class="mt-1 text-lg font-bold text-gray-800 dark:text-white">{{ p.ejercicios.length ? p.ejercicios.join(', ') : '—' }}</p>
+        <p class="text-xs font-medium text-gray-500 dark:text-gray-400">Estado de cobertura hoy</p>
+        <p class="mt-1 text-xs font-semibold text-gray-800 dark:text-white">
+          Instalada: {{ p.instalada ? 'Sí' : 'No' }} · Preparada: {{ p.preparada ? 'Sí' : 'No' }} · Vigente hoy: {{ p.vigente_hoy ? 'Sí' : 'No' }}
+        </p>
       </div>
     </div>
 
@@ -206,9 +208,11 @@
           </label>
           <select [ngModel]="formPolitica()" (ngModelChange)="formPolitica.set($event)"
             class="rounded-lg border border-gray-300 bg-gray-50 px-2.5 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white">
-            <option value="CONSERVAR_VINCULO">Rectificación: Conservar vínculo</option>
-            <option value="REQUIERE_REEMPLAZO_EXPRESO">Rectificación: Reemplazo expreso</option>
+            <option value="CONSERVAR_VINCULO">Rectificación: Conservar vínculo (única política soportada)</option>
           </select>
+          <span class="text-[11px] text-gray-500 dark:text-gray-400">
+            Sustitución documental: capacidad futura no habilitada (pendiente de decisión administrativa).
+          </span>
         </div>
 
         <div>

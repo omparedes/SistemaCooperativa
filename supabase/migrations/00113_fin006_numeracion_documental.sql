@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS fin006_privado.series_config (
   estado                 text     NOT NULL DEFAULT 'BORRADOR'
     CHECK (estado IN ('BORRADOR', 'ACTIVA', 'INACTIVA', 'ARCHIVADA')),
   politica_rectificacion text     NOT NULL DEFAULT 'CONSERVAR_VINCULO'
-    CHECK (politica_rectificacion IN ('CONSERVAR_VINCULO', 'REQUIERE_REEMPLAZO_EXPRESO')),
+    CHECK (politica_rectificacion IN ('CONSERVAR_VINCULO')),
   es_propuesta_referencial boolean NOT NULL DEFAULT false,
   motivo                 text     NOT NULL CHECK (length(btrim(motivo)) >= 5),
   created_by             uuid     REFERENCES auth.users(id),
@@ -176,6 +176,135 @@ CREATE OR REPLACE FUNCTION fin006_privado.habilitado()
 RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT coalesce((SELECT c.habilitado FROM fin006_privado.control c WHERE c.singleton), false);
+$$;
+
+CREATE OR REPLACE FUNCTION fin006_privado.fecha_actual_lima()
+RETURNS date
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+  SELECT (clock_timestamp() AT TIME ZONE 'America/Lima')::date;
+$$;
+
+CREATE OR REPLACE FUNCTION fin006_privado.encabezado_visible(
+  p_prefijo           text,
+  p_separador         text,
+  p_incluir_ejercicio boolean,
+  p_ejercicio         integer
+)
+RETURNS text
+LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
+  SELECT CASE
+    WHEN p_incluir_ejercicio THEN p_prefijo || p_separador || p_ejercicio::text || p_separador
+    ELSE p_prefijo || p_separador
+  END;
+$$;
+
+CREATE OR REPLACE FUNCTION fin006_privado.cobertura_vigente(p_fecha date)
+RETURNS boolean
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_ejercicio integer := extract(year FROM p_fecha)::integer;
+  v_comun     boolean;
+  v_socio     boolean;
+  v_inq       boolean;
+  v_mixto     boolean;
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM fin006_privado.series_config sc
+    WHERE sc.ejercicio = v_ejercicio
+      AND sc.estado = 'ACTIVA'
+      AND sc.vigencia_desde <= p_fecha
+      AND (sc.vigencia_hasta IS NULL OR sc.vigencia_hasta >= p_fecha)
+      AND sc.politica_rectificacion <> 'CONSERVAR_VINCULO'
+  ) THEN
+    RETURN false;
+  END IF;
+
+  SELECT
+    coalesce(bool_or(sc.alcance = 'COMUN'), false),
+    coalesce(bool_or(sc.alcance = 'SOCIO'), false),
+    coalesce(bool_or(sc.alcance = 'INQUILINO'), false),
+    coalesce(bool_or(sc.alcance = 'MIXTO'), false)
+  INTO v_comun, v_socio, v_inq, v_mixto
+  FROM fin006_privado.series_config sc
+  WHERE sc.ejercicio = v_ejercicio
+    AND sc.estado = 'ACTIVA'
+    AND sc.vigencia_desde <= p_fecha
+    AND (sc.vigencia_hasta IS NULL OR sc.vigencia_hasta >= p_fecha)
+    AND sc.politica_rectificacion = 'CONSERVAR_VINCULO';
+
+  RETURN v_comun OR (v_socio AND v_inq AND v_mixto);
+END;
+$$;
+
+-- Valida compatibilidad de espacios de numeración para impedir colisiones y ambigüedades (R1 / H-01)
+CREATE OR REPLACE FUNCTION fin006_privado.validar_compatibilidad_serie(
+  p_id                bigint,
+  p_ejercicio         integer,
+  p_serie             text,
+  p_prefijo           text,
+  p_separador         text,
+  p_incluir_ejercicio boolean,
+  p_ancho             smallint,
+  p_correlativo_ini   bigint
+)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_cabeza      text;
+  v_cabeza_norm text;
+  v_conflicto   record;
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('fin006_series_global'));
+
+  v_cabeza := fin006_privado.encabezado_visible(p_prefijo, p_separador, p_incluir_ejercicio, p_ejercicio);
+  v_cabeza_norm := regexp_replace(v_cabeza, '[-/]', '', 'g');
+
+  SELECT sc.id, sc.ejercicio, sc.serie, sc.version, sc.prefijo, sc.separador, sc.incluir_ejercicio, sc.estado
+  INTO v_conflicto
+  FROM fin006_privado.series_config sc
+  WHERE sc.estado <> 'ARCHIVADA'
+    AND (p_id IS NULL OR sc.id <> p_id)
+    AND (sc.ejercicio <> p_ejercicio OR sc.serie <> p_serie)
+    AND (
+      -- Mismo encabezado exacto (cubre prefijos duplicados en mismo ejercicio o sin año)
+      fin006_privado.encabezado_visible(sc.prefijo, sc.separador, sc.incluir_ejercicio, sc.ejercicio) = v_cabeza
+      -- Mismo prefijo cuando alguna serie omite el ejercicio (ambigüedad interanual)
+      OR (sc.prefijo = p_prefijo AND (NOT p_incluir_ejercicio OR NOT sc.incluir_ejercicio))
+      -- Colisión normalizada (ej. separadores distintos o sin separador)
+      OR regexp_replace(
+           fin006_privado.encabezado_visible(sc.prefijo, sc.separador, sc.incluir_ejercicio, sc.ejercicio),
+           '[-/]', '', 'g'
+         ) = v_cabeza_norm
+      -- Solapamiento sin separador (ej. SOC2027 vs SOC + 2027)
+      OR (
+        (p_separador = '' OR sc.separador = '')
+        AND (
+          fin006_privado.encabezado_visible(sc.prefijo, sc.separador, sc.incluir_ejercicio, sc.ejercicio) LIKE v_cabeza || '%'
+          OR v_cabeza LIKE fin006_privado.encabezado_visible(sc.prefijo, sc.separador, sc.incluir_ejercicio, sc.ejercicio) || '%'
+        )
+      )
+    )
+  LIMIT 1;
+
+  IF FOUND THEN
+    RAISE EXCEPTION 'Conflicto de numeración documental: la serie %-% (prefijo "%") colisiona con %-% v% (estado %, prefijo "%").',
+      p_serie, p_ejercicio, v_cabeza,
+      v_conflicto.serie, v_conflicto.ejercicio, v_conflicto.version, v_conflicto.estado,
+      fin006_privado.encabezado_visible(v_conflicto.prefijo, v_conflicto.separador, v_conflicto.incluir_ejercicio, v_conflicto.ejercicio)
+      USING ERRCODE = '22023';
+  END IF;
+
+  -- Validar contra documentos históricos ya emitidos de otra (ejercicio, serie)
+  IF EXISTS (
+    SELECT 1
+    FROM fin006_privado.documentos_emitidos d
+    WHERE (d.ejercicio <> p_ejercicio OR d.serie <> p_serie)
+      AND d.identificador_visible LIKE v_cabeza || '%'
+  ) THEN
+    RAISE EXCEPTION 'Conflicto con documentos históricos emitidos: el encabezado "%" ya existe en otra serie.', v_cabeza
+      USING ERRCODE = '22023';
+  END IF;
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION fin006_privado.formatear_identificador(
@@ -349,6 +478,9 @@ BEGIN
     RETURN NULL;
   END IF;
 
+  -- Bloqueo compartido contra cambios administrativos concurrentes de series
+  PERFORM pg_advisory_xact_lock_shared(hashtext('fin006_series_global'));
+
   -- Idempotencia: si el pago ya tiene documento asignado, retornarlo sin consumir correlativo
   SELECT d.*
   INTO v_doc
@@ -394,9 +526,10 @@ BEGIN
   ORDER BY CASE WHEN sc.alcance = v_alcance THEN 0 ELSE 1 END, sc.version DESC
   LIMIT 1;
 
-  -- Continuidad 2026: si no existe serie ACTIVA para el ejercicio, no asignar documento nuevo
+  -- R2: mientras FIN-006 esté habilitado, no omitir silenciosamente la numeración ante ausencia de serie vigente
   IF NOT FOUND THEN
-    RETURN NULL;
+    RAISE EXCEPTION 'No existe serie documental ACTIVA y vigente para ejercicio %, alcance % en fecha %.',
+      v_ejercicio, v_alcance, v_fecha_lima USING ERRCODE = '22023';
   END IF;
 
   INSERT INTO fin006_privado.contadores (ejercicio, serie, ultimo_correlativo, updated_at)
@@ -1204,10 +1337,14 @@ BEGIN
     SELECT last_value INTO v_seq_rib FROM public.seq_codigo_transaccion;
     RETURN jsonb_build_object(
       'habilitado', v_ctrl.habilitado,
+      'instalada', true,
+      'preparada', EXISTS (SELECT 1 FROM fin006_privado.series_config sc WHERE sc.estado = 'ACTIVA'),
+      'vigente_hoy', fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()),
+      'habilitada_efectiva', v_ctrl.habilitado AND fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()),
       'regla_ejercicio', v_ctrl.regla_ejercicio,
       'revision', v_ctrl.revision,
       'updated_at', v_ctrl.updated_at,
-      'fecha_lima', (clock_timestamp() AT TIME ZONE 'America/Lima')::date,
+      'fecha_lima', fin006_privado.fecha_actual_lima(),
       'ultimo_rib_seq_observado', v_seq_rib,
       'ejercicios', coalesce((
         SELECT jsonb_agg(DISTINCT sc.ejercicio ORDER BY sc.ejercicio DESC)
@@ -1300,9 +1437,17 @@ BEGIN
     IF length(v_motivo) < 5 THEN
       RAISE EXCEPTION 'Debe indicar un motivo de al menos 5 caracteres.' USING ERRCODE = '22023';
     END IF;
+    IF v_politica <> 'CONSERVAR_VINCULO' THEN
+      RAISE EXCEPTION 'Política de rectificación no implementada: %. Solo se admite CONSERVAR_VINCULO.', v_politica
+        USING ERRCODE = '22023';
+    END IF;
 
     PERFORM fin006_privado.formatear_identificador(
       v_prefijo, v_separador, v_inc_ej, v_ejercicio, v_ancho, v_inicial
+    );
+
+    PERFORM fin006_privado.validar_compatibilidad_serie(
+      NULL, v_ejercicio, v_serie, v_prefijo, v_separador, v_inc_ej, v_ancho, v_inicial
     );
 
     PERFORM pg_advisory_xact_lock(hashtext('fin006_cfg:' || v_ejercicio::text || ':' || v_serie));
@@ -1375,6 +1520,14 @@ BEGIN
     END IF;
 
     IF v_estado = 'ACTIVA' THEN
+      IF v_cfg.politica_rectificacion <> 'CONSERVAR_VINCULO' THEN
+        RAISE EXCEPTION 'No se puede activar una serie con política de rectificación no implementada (%).',
+          v_cfg.politica_rectificacion USING ERRCODE = '22023';
+      END IF;
+      PERFORM fin006_privado.validar_compatibilidad_serie(
+        v_cfg.id, v_cfg.ejercicio, v_cfg.serie, v_cfg.prefijo,
+        v_cfg.separador, v_cfg.incluir_ejercicio, v_cfg.ancho_correlativo, v_cfg.correlativo_inicial
+      );
       UPDATE fin006_privado.series_config
       SET estado = 'INACTIVA'
       WHERE ejercicio = v_cfg.ejercicio
@@ -1405,10 +1558,11 @@ BEGIN
     IF v_regla NOT IN ('FECHA_EMISION_SERVIDOR', 'FECHA_PAGO') THEN
       RAISE EXCEPTION 'Regla de ejercicio inválida: %.', v_regla USING ERRCODE = '22023';
     END IF;
-    IF v_habilitar IS TRUE AND NOT EXISTS (
-      SELECT 1 FROM fin006_privado.series_config sc WHERE sc.estado = 'ACTIVA'
-    ) THEN
-      RAISE EXCEPTION 'No se puede activar FIN-006 sin al menos una serie en estado ACTIVA.' USING ERRCODE = '22023';
+    IF v_habilitar IS TRUE THEN
+      IF NOT fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()) THEN
+        RAISE EXCEPTION 'No se puede activar FIN-006 en fecha % (America/Lima): se requieren series ACTIVAS vigentes con cobertura completa (COMUN o SOCIO+INQUILINO+MIXTO) y política CONSERVAR_VINCULO.',
+          fin006_privado.fecha_actual_lima() USING ERRCODE = '22023';
+      END IF;
     END IF;
 
     UPDATE fin006_privado.control
@@ -1461,7 +1615,10 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path TO 'public' A
       SELECT 1 FROM public.perfiles p WHERE p.id=auth.uid() AND p.activo AND p.rol::text='Administrador'),
     'boveda',fin004_privado.es_admin(auth.uid()),
     'caja_transaccional',EXISTS (SELECT 1 FROM public.perfiles p WHERE p.id=auth.uid() AND p.activo AND p.rol::text IN ('Administrador','Caja')),
-    'numeracion_documental', fin006_privado.habilitado() AND fin006_privado.es_operador_activo(auth.uid()),
+    'numeracion_documental', fin006_privado.habilitado() AND fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()) AND fin006_privado.es_operador_activo(auth.uid()),
+    'numeracion_documental_instalada', true,
+    'numeracion_documental_preparada', EXISTS (SELECT 1 FROM fin006_privado.series_config sc WHERE sc.estado = 'ACTIVA'),
+    'numeracion_documental_vigente', fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()),
     'numeracion_documental_admin', fin006_privado.es_admin_activo(auth.uid())
   );
 $function$;
