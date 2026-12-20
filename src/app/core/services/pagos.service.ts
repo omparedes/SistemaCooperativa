@@ -296,6 +296,9 @@ export class PagosService {
     fecha_pago?: string;
     created_at?: string;
     requiere_revision?: boolean;
+    documento_visible?: string | null;
+    ejercicio_documental?: number | null;
+    serie_documental?: string | null;
     idempotente?: boolean;
   }> {
 
@@ -357,6 +360,9 @@ export class PagosService {
       fecha_pago?: string;
       created_at?: string;
       requiere_revision?: boolean;
+      documento_visible?: string | null;
+      ejercicio_documental?: number | null;
+      serie_documental?: string | null;
       idempotente?: boolean;
     };
     return {
@@ -365,6 +371,9 @@ export class PagosService {
       fecha_pago: resultado.fecha_pago,
       created_at: resultado.created_at,
       requiere_revision: resultado.requiere_revision,
+      documento_visible: resultado.documento_visible ?? null,
+      ejercicio_documental: resultado.ejercicio_documental ?? null,
+      serie_documental: resultado.serie_documental ?? null,
       idempotente: resultado.idempotente,
     };
   }

@@ -11,6 +11,8 @@ export interface CapacidadesBackend {
   conciliacion_historica?: boolean;
   boveda?: boolean;
   caja_transaccional?: boolean;
+  numeracion_documental?: boolean;
+  numeracion_documental_admin?: boolean;
 }
 
 const CAPACIDADES_POR_DEFECTO: CapacidadesBackend = {
@@ -93,6 +95,8 @@ export class CapacidadesSistemaService {
         ? { conciliacion_historica: true } : {}),
       ...((data as Partial<CapacidadesBackend> | null)?.boveda === true ? { boveda: true } : {}),
       ...((data as Partial<CapacidadesBackend> | null)?.caja_transaccional === true ? { caja_transaccional: true } : {}),
+      ...((data as Partial<CapacidadesBackend> | null)?.numeracion_documental === true ? { numeracion_documental: true } : {}),
+      ...((data as Partial<CapacidadesBackend> | null)?.numeracion_documental_admin === true ? { numeracion_documental_admin: true } : {}),
     };
     this.estado.set(parsed);
     this.cargado.set(true);

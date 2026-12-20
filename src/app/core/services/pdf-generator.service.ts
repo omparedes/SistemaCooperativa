@@ -151,6 +151,8 @@ export interface EstadoCuentaIndividualPdfDatos {
 
 export interface ReciboDatos {
   codigo_transaccion: string;
+  /** Identificador documental visible FIN-006 (opcional; si es null se muestra solo codigo_transaccion). */
+  numero_documento?: string | null;
   fecha_pago: Date;
   cajero: string;
   nombre_pagador: string;
@@ -1953,11 +1955,14 @@ export class PdfGeneratorService {
           margin: [70, 0, 70, 10],
         },
 
-        // Código de transacción
+        // Código de transacción / identificador documental
         {
           alignment: 'center',
           stack: [
-            { text: d.codigo_transaccion, fontSize: 14, bold: true, color: R.primario },
+            { text: d.numero_documento || d.codigo_transaccion, fontSize: 14, bold: true, color: R.primario },
+            ...(d.numero_documento
+              ? [{ text: `Ref. interna: ${d.codigo_transaccion}`, fontSize: 7.5, color: R.grisTxt, margin: [0, 1, 0, 0] }]
+              : []),
             { text: formatFechaLarga(d.fecha_pago), fontSize: 8.5, color: R.grisTxt, margin: [0, 2, 0, 0] },
             ...((d.versionRectificada && d.versionRectificada > 1)
               ? [{ text: `VERSIÓN RECTIFICADA v${d.versionRectificada}${d.referenciaOriginal ? ' · Ref. ' + d.referenciaOriginal : ''}`, fontSize: 8, bold: true, color: '#B45309', margin: [0, 3, 0, 0] }]
@@ -2191,7 +2196,10 @@ export class PdfGeneratorService {
 
       // Título y código
       { text: 'RECIBO DE PAGO', fontSize: 10, bold: true, alignment: 'center', color: '#000000' } as unknown as DocDefinition,
-      { text: d.codigo_transaccion, fontSize: 9, bold: true, alignment: 'center', margin: [0, 1, 0, 2], color: '#000000' } as unknown as DocDefinition,
+      { text: d.numero_documento || d.codigo_transaccion, fontSize: 9, bold: true, alignment: 'center', margin: [0, 1, 0, d.numero_documento ? 0 : 2], color: '#000000' } as unknown as DocDefinition,
+      ...(d.numero_documento
+        ? [{ text: `Ref. interna: ${d.codigo_transaccion}`, fontSize: 6.5, alignment: 'center', margin: [0, 0, 0, 2], color: '#444444' } as unknown as DocDefinition]
+        : []),
       ...((d.versionRectificada && d.versionRectificada > 1)
         ? [{ text: `RECTIFICADO v${d.versionRectificada}${d.referenciaOriginal ? ' (' + d.referenciaOriginal + ')' : ''}`, fontSize: 7.5, bold: true, alignment: 'center', margin: [0, 0, 0, 1], color: '#000000' } as unknown as DocDefinition]
         : []),

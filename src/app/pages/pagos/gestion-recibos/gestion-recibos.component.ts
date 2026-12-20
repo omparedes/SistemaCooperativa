@@ -208,7 +208,12 @@ function formatPeriodo(anio: number, mes: number): string {
               @for (item of recibos(); track item.id) {
                 <tr [class]="item.anulado ? 'bg-gray-50/80 opacity-70 dark:bg-gray-800/40' : 'bg-white dark:bg-gray-800'">
                   <td class="px-4 py-3 align-top">
-                    <p class="font-mono text-xs font-bold text-gray-800 dark:text-white">{{ item.codigo_transaccion }}</p>
+                    @if (item.documento_visible) {
+                      <p class="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400">{{ item.documento_visible }}</p>
+                      <p class="font-mono text-[10px] text-gray-500 dark:text-gray-400">{{ item.codigo_transaccion }}</p>
+                    } @else {
+                      <p class="font-mono text-xs font-bold text-gray-800 dark:text-white">{{ item.codigo_transaccion }}</p>
+                    }
                     <div class="mt-1 flex flex-wrap gap-1">
                       <span class="rounded bg-gray-100 px-1.5 py-0.5 text-[11px] font-medium text-gray-600 dark:bg-gray-700 dark:text-gray-300">
                         v{{ item.version_actual }}
@@ -762,6 +767,7 @@ export class GestionRecibosComponent implements OnInit {
       }
       const datos: ReciboDatos = {
         codigo_transaccion: item.codigo_transaccion,
+        numero_documento: item.documento_visible ?? null,
         fecha_pago: new Date(item.fecha_pago),
         cajero: item.cajero || 'Sistema de Recaudación',
         nombre_pagador: item.nombre_pagador,

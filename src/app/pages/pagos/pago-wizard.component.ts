@@ -1135,6 +1135,7 @@ export class PagoWizardComponent implements OnInit {
       this.fechaPagoPersistida.set(fechaEfectiva);
       this.reciboConfirmadoSnapshot.set({
         codigo_transaccion: resultado.codigo_transaccion,
+        numero_documento: resultado.documento_visible ?? null,
         fecha_pago: fechaEfectiva,
         cajero: 'Sistema de Recaudación',
         nombre_pagador: sel.nombre_completo,

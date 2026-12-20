@@ -191,6 +191,13 @@ export const routes: Routes = [
         canActivate: [adminGuard],
         title: 'Ajustes de Recibos | Cooperativa Primero de Mayo',
       },
+      {
+        path: 'configuracion/numeracion',
+        loadComponent: () =>
+          import('./pages/config/numeracion-documental/numeracion-documental.component').then(m => m.NumeracionDocumentalComponent),
+        canActivate: [adminGuard],
+        title: 'Numeración Documental | Cooperativa Primero de Mayo',
+      },
       // ── Facturación (solo Administrador) ────────────────────────────────
       {
         path: 'facturacion/luz',

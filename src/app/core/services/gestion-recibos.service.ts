@@ -18,6 +18,10 @@ export interface ReciboDetalleLinea {
 export interface ReciboEmitidoItem {
   id: number;
   codigo_transaccion: string;
+  documento_visible?: string | null;
+  ejercicio_documental?: number | null;
+  serie_documental?: string | null;
+  estado_documental?: string | null;
   version_actual: number;
   requiere_revision: boolean;
   fecha_pago: string;

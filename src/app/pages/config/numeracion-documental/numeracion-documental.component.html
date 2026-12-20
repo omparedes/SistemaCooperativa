@@ -1,0 +1,288 @@
+<div class="mx-auto max-w-7xl space-y-6 p-4 md:p-6">
+  <!-- Encabezado -->
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+    <div>
+      <h2 class="text-2xl font-bold text-gray-800 dark:text-white">Numeración Documental (FIN-006)</h2>
+      <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
+        Configuración versionada por ejercicio y serie. Conserva intactos <code>pagos.id</code> y los códigos internos <code>RIB-</code>.
+      </p>
+    </div>
+    @if (panel(); as p) {
+      <span
+        class="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold"
+        [class]="p.habilitado
+          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
+          : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'">
+        <span class="h-2 w-2 rounded-full" [class]="p.habilitado ? 'bg-emerald-500' : 'bg-amber-500'"></span>
+        {{ p.habilitado ? 'EMISIÓN DOCUMENTAL ACTIVA' : 'DESHABILITADA (MODO RIB 2026)' }}
+      </span>
+    }
+  </div>
+
+  <!-- Aviso de decisiones pendientes -->
+  <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800/60 dark:bg-amber-900/20 dark:text-amber-200">
+    <strong>Decisiones administrativas pendientes:</strong>
+    los formatos <code>SOC-2027-000001</code> e <code>INQ-2027-000001</code> son únicamente borradores referenciales.
+    La activación productiva, el formato definitivo, la serie común vs. independiente, el tratamiento de pagos mixtos y la fecha determinante del ejercicio requieren aprobación expresa.
+  </div>
+
+  @if (error()) {
+    <div class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
+      {{ error() }}
+    </div>
+  }
+  @if (mensaje()) {
+    <div class="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-300">
+      {{ mensaje() }}
+    </div>
+  }
+
+  <!-- KPIs -->
+  @if (panel(); as p) {
+    <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div class="rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
+        <p class="text-xs font-medium text-gray-500 dark:text-gray-400">Fecha civil (America/Lima)</p>
+        <p class="mt-1 text-lg font-bold text-gray-800 dark:text-white">{{ p.fecha_lima }}</p>
+      </div>
+      <div class="rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
+        <p class="text-xs font-medium text-gray-500 dark:text-gray-400">Último RIB (seq observado)</p>
+        <p class="mt-1 text-lg font-bold text-gray-800 dark:text-white">{{ p.ultimo_rib_seq_observado ?? '—' }}</p>
+      </div>
+      <div class="rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
+        <p class="text-xs font-medium text-gray-500 dark:text-gray-400">Regla de ejercicio</p>
+        <p class="mt-1 text-sm font-bold text-gray-800 dark:text-white">{{ p.regla_ejercicio }}</p>
+      </div>
+      <div class="rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
+        <p class="text-xs font-medium text-gray-500 dark:text-gray-400">Ejercicios configurados</p>
+        <p class="mt-1 text-lg font-bold text-gray-800 dark:text-white">{{ p.ejercicios.length ? p.ejercicios.join(', ') : '—' }}</p>
+      </div>
+    </div>
+
+    <!-- Tabla de series -->
+    <div class="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-dark">
+      <div class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h3 class="text-base font-semibold text-gray-800 dark:text-white">Series y Versiones Configuradas</h3>
+        <div class="flex items-center gap-2">
+          <label class="text-xs text-gray-500 dark:text-gray-400" for="filtroEj">Ejercicio:</label>
+          <select
+            id="filtroEj"
+            [ngModel]="ejercicioFiltro()"
+            (ngModelChange)="ejercicioFiltro.set($event)"
+            class="rounded-lg border border-gray-300 bg-gray-50 px-2.5 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white">
+            <option value="todos">Todos</option>
+            @for (ej of p.ejercicios; track ej) {
+              <option [ngValue]="ej">{{ ej }}</option>
+            }
+          </select>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto">
+        <table class="min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-700">
+          <thead class="bg-gray-50 text-xs uppercase text-gray-500 dark:bg-gray-800 dark:text-gray-400">
+            <tr>
+              <th class="px-3 py-2 text-left">Ejercicio / Serie</th>
+              <th class="px-3 py-2 text-left">Alcance</th>
+              <th class="px-3 py-2 text-left">Próximo previsto</th>
+              <th class="px-3 py-2 text-right">Último emitido</th>
+              <th class="px-3 py-2 text-left">Vigencia</th>
+              <th class="px-3 py-2 text-left">Estado</th>
+              <th class="px-3 py-2 text-right">Acciones</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+            @for (s of seriesFiltradas(); track s.id) {
+              <tr class="hover:bg-gray-50/70 dark:hover:bg-gray-800/50">
+                <td class="px-3 py-2.5 font-medium text-gray-800 dark:text-white">
+                  {{ s.ejercicio }} · {{ s.serie }} <span class="text-xs text-gray-400">v{{ s.version }}</span>
+                  @if (s.es_propuesta_referencial) {
+                    <span class="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-slate-700 dark:text-slate-300">Propuesta</span>
+                  }
+                </td>
+                <td class="px-3 py-2.5 text-gray-600 dark:text-gray-300">{{ s.alcance }}</td>
+                <td class="px-3 py-2.5 font-mono text-xs font-semibold text-brand-600 dark:text-brand-400">{{ s.ejemplo_proximo }}</td>
+                <td class="px-3 py-2.5 text-right font-mono text-xs text-gray-700 dark:text-gray-300">{{ s.ultimo_correlativo }}</td>
+                <td class="px-3 py-2.5 text-xs text-gray-500 dark:text-gray-400">
+                  {{ s.vigencia_desde }}{{ s.vigencia_hasta ? ' → ' + s.vigencia_hasta : ' → Sin fin' }}
+                </td>
+                <td class="px-3 py-2.5">
+                  <span class="inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold" [class]="badgeEstado(s.estado)">
+                    {{ s.estado }}
+                  </span>
+                </td>
+                <td class="px-3 py-2.5 text-right space-x-2 whitespace-nowrap">
+                  <button type="button" (click)="cargarEnFormulario(s)" class="text-xs font-medium text-brand-600 hover:underline dark:text-brand-400">
+                    Nueva versión
+                  </button>
+                  @if (s.estado !== 'ACTIVA') {
+                    <button type="button" [disabled]="guardando()" (click)="cambiarEstado(s, 'ACTIVA')" class="text-xs font-medium text-emerald-600 hover:underline dark:text-emerald-400">
+                      Activar
+                    </button>
+                  } @else {
+                    <button type="button" [disabled]="guardando()" (click)="cambiarEstado(s, 'INACTIVA')" class="text-xs font-medium text-amber-600 hover:underline dark:text-amber-400">
+                      Inactivar
+                    </button>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Formulario de nueva versión + Vista previa sin consumo -->
+    <div class="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div class="lg:col-span-2 rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-dark space-y-4">
+        <h3 class="text-base font-semibold text-gray-800 dark:text-white">Crear Nueva Versión (Borrador)</h3>
+
+        @if (serieSeleccionadaTieneEmisiones()) {
+          <div class="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800 dark:border-blue-800 dark:bg-blue-900/20 dark:text-blue-200">
+            Esta serie ya tiene correlativos emitidos. El servidor impide alterar el formato base o reducir el correlativo inicial por debajo del último emitido.
+          </div>
+        }
+
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div>
+            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Ejercicio</label>
+            <input type="number" [ngModel]="formEjercicio()" (ngModelChange)="formEjercicio.set($event)"
+              class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
+          </div>
+          <div>
+            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Código Serie</label>
+            <input type="text" [ngModel]="formSerie()" (ngModelChange)="formSerie.set($event)" maxlength="12"
+              class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm uppercase dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
+          </div>
+          <div>
+            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Alcance</label>
+            <select [ngModel]="formAlcance()" (ngModelChange)="formAlcance.set($event)"
+              class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white">
+              <option value="COMUN">COMUN</option>
+              <option value="SOCIO">SOCIO</option>
+              <option value="INQUILINO">INQUILINO</option>
+              <option value="MIXTO">MIXTO</option>
+            </select>
+          </div>
+          <div>
+            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Prefijo</label>
+            <input type="text" [ngModel]="formPrefijo()" (ngModelChange)="formPrefijo.set($event)" maxlength="12"
+              class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm uppercase dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
+          </div>
+          <div>
+            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Separador</label>
+            <select [ngModel]="formSeparador()" (ngModelChange)="formSeparador.set($event)"
+              class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white">
+              <option value="-">Guion (-)</option>
+              <option value="/">Barra (/)</option>
+              <option value="">Sin separador</option>
+            </select>
+          </div>
+          <div>
+            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Ancho dígitos (4–9)</label>
+            <input type="number" min="4" max="9" [ngModel]="formAncho()" (ngModelChange)="formAncho.set($event)"
+              class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
+          </div>
+          <div>
+            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Correlativo inicial</label>
+            <input type="number" min="1" [ngModel]="formInicial()" (ngModelChange)="formInicial.set($event)"
+              class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
+          </div>
+          <div>
+            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Vigencia desde</label>
+            <input type="date" [ngModel]="formVigenciaDesde()" (ngModelChange)="formVigenciaDesde.set($event)"
+              class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
+          </div>
+          <div>
+            <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Vigencia hasta (opc.)</label>
+            <input type="date" [ngModel]="formVigenciaHasta()" (ngModelChange)="formVigenciaHasta.set($event)"
+              class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-6">
+          <label class="inline-flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
+            <input type="checkbox" [ngModel]="formIncluirEjercicio()" (ngModelChange)="formIncluirEjercicio.set($event)" />
+            Incluir ejercicio en el identificador
+          </label>
+          <select [ngModel]="formPolitica()" (ngModelChange)="formPolitica.set($event)"
+            class="rounded-lg border border-gray-300 bg-gray-50 px-2.5 py-1.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white">
+            <option value="CONSERVAR_VINCULO">Rectificación: Conservar vínculo</option>
+            <option value="REQUIERE_REEMPLAZO_EXPRESO">Rectificación: Reemplazo expreso</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Motivo administrativo</label>
+          <input type="text" [ngModel]="formMotivo()" (ngModelChange)="formMotivo.set($event)"
+            placeholder="Mínimo 5 caracteres (ej. Propuesta para aprobación 2027)"
+            class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
+        </div>
+
+        <button type="button" [disabled]="guardando() || !vistaPrevia().ok" (click)="guardarVersion()"
+          class="rounded-lg bg-brand-500 px-4 py-2 text-sm font-medium text-white hover:bg-brand-600 disabled:opacity-50">
+          Guardar como Borrador
+        </button>
+      </div>
+
+      <!-- Vista previa + Control global -->
+      <div class="space-y-4">
+        <div class="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-dark">
+          <h4 class="text-sm font-semibold text-gray-800 dark:text-white">Vista Previa (sin consumir correlativo)</h4>
+          @if (vistaPrevia(); as vp) {
+            @if (vp.ok) {
+              <div class="mt-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-center dark:border-emerald-800 dark:bg-emerald-900/20">
+                <p class="font-mono text-xl font-bold text-emerald-800 dark:text-emerald-300">{{ vp.ejemplo }}</p>
+                <p class="mt-1 text-xs text-emerald-700 dark:text-emerald-400">Capacidad máxima: {{ vp.maximo }}</p>
+              </div>
+            } @else {
+              <div class="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
+                {{ vp.error }}
+              </div>
+            }
+          }
+        </div>
+
+        <div class="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-dark space-y-3">
+          <h4 class="text-sm font-semibold text-gray-800 dark:text-white">Control Global de Emisión</h4>
+          <select [ngModel]="controlRegla()" (ngModelChange)="controlRegla.set($event)"
+            class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white">
+            <option value="FECHA_EMISION_SERVIDOR">Fecha de emisión del servidor (Lima)</option>
+            <option value="FECHA_PAGO">Fecha efectiva de pago (Lima)</option>
+          </select>
+          <input type="text" [ngModel]="controlMotivo()" (ngModelChange)="controlMotivo.set($event)"
+            placeholder="Motivo de activación/suspensión"
+            class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white" />
+          <div class="flex gap-2">
+            <button type="button" [disabled]="guardando()" (click)="cambiarActivacionGlobal(true)"
+              class="flex-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50">
+              Activar
+            </button>
+            <button type="button" [disabled]="guardando()" (click)="cambiarActivacionGlobal(false)"
+              class="flex-1 rounded-lg bg-amber-600 px-3 py-2 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50">
+              Suspender
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Historial de eventos -->
+    <div class="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-dark">
+      <h3 class="mb-3 text-base font-semibold text-gray-800 dark:text-white">Historial de Eventos y Auditoría</h3>
+      @if (p.eventos.length === 0) {
+        <p class="text-xs text-gray-500 dark:text-gray-400">Sin eventos registrados todavía.</p>
+      } @else {
+        <ul class="divide-y divide-gray-100 text-xs dark:divide-gray-700">
+          @for (ev of p.eventos; track ev.id) {
+            <li class="py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
+              <span class="text-gray-800 dark:text-gray-200">
+                <strong>{{ ev.entidad }} · {{ ev.accion }}</strong> — {{ ev.evidencia }}
+              </span>
+              <span class="text-gray-400">{{ ev.registrado_at }}</span>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+  }
+</div>
