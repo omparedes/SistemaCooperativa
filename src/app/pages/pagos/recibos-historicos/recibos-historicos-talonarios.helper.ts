@@ -33,6 +33,70 @@ export interface ValidacionTalonarioResultado {
   primerMensajeError: string | null;
 }
 
+export interface AdvertenciaSolapamientoTalonario {
+  nivel: 'error' | 'advertencia';
+  mensaje: string;
+  talonarioCodigo: string;
+  activo: boolean;
+}
+
+/**
+ * R1-C2 (preventivo frontend, no sustituye integridad global en BD):
+ * Detecta solapamientos o reutilización de rangos contra talonarios activos e inactivos
+ * sin inducir al operador a crear series artificiales.
+ */
+export function detectarAdvertenciasSolapamientoTalonario(params: {
+  editandoId: number | null;
+  tipo: string;
+  serie: string;
+  folioDesdeTexto: string;
+  folioHastaTexto: string;
+  talonariosExistentes: TalonarioHistorico[];
+}): AdvertenciaSolapamientoTalonario[] {
+  const desdeNorm = normalizarFolioInput(params.folioDesdeTexto);
+  const hastaNorm = normalizarFolioInput(params.folioHastaTexto);
+  if (desdeNorm.numero === null || hastaNorm.numero === null || hastaNorm.numero < desdeNorm.numero) {
+    return [];
+  }
+  const serieNorm = params.serie.trim().toUpperCase();
+  const otros = params.talonariosExistentes.filter(t => t.id !== params.editandoId);
+  const advertencias: AdvertenciaSolapamientoTalonario[] = [];
+
+  for (const t of otros) {
+    if (t.rango_desde === null || t.rango_hasta === null) continue;
+    const solapa = !(hastaNorm.numero < t.rango_desde || desdeNorm.numero > t.rango_hasta);
+    if (!solapa) continue;
+
+    const rangoTxt = formatearRangoFolios(t.rango_desde, t.rango_hasta) ?? `${t.rango_desde}–${t.rango_hasta}`;
+    const mismaSerie = serieNorm && t.serie.trim().toUpperCase() === serieNorm;
+    const tipoCompat = tiposCompatiblesSolapamiento(t.tipo_pagador_objetivo, params.tipo);
+
+    if (mismaSerie && tipoCompat && t.activo) {
+      advertencias.push({
+        nivel: 'error',
+        talonarioCodigo: t.codigo_talonario,
+        activo: true,
+        mensaje: `Rango superpuesto con el talonario activo "${t.codigo_talonario}" (${rangoTxt}). No cree una serie artificial para eludir la superposición.`,
+      });
+    } else if (mismaSerie && tipoCompat && !t.activo) {
+      advertencias.push({
+        nivel: 'advertencia',
+        talonarioCodigo: t.codigo_talonario,
+        activo: false,
+        mensaje: `Advertencia preventiva: el rango coincide con el talonario inactivo "${t.codigo_talonario}" (${rangoTxt}). Verifique que no existan folios ya digitalizados; no cree una serie artificial para eludirlo.`,
+      });
+    } else if (!mismaSerie && tipoCompat) {
+      advertencias.push({
+        nivel: 'advertencia',
+        talonarioCodigo: t.codigo_talonario,
+        activo: t.activo,
+        mensaje: `Advertencia preventiva: el rango numérico coincide con "${t.codigo_talonario}" (serie ${t.serie}, ${rangoTxt}). Verifique la numeración física antes de guardar.`,
+      });
+    }
+  }
+  return advertencias;
+}
+
 export const MESES_AUDITORIA: ReadonlyArray<MesAuditoria> = [
   { numero: 1, nombre: 'Enero', slug: 'ENERO' },
   { numero: 2, nombre: 'Febrero', slug: 'FEBRERO' },

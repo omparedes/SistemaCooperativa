@@ -1,7 +1,8 @@
 # Guía Operativa — Talonarios Físicos y Revisión Rápida (SIGCOOP v2.6.2)
 
-> **Audiencia:** Administración y Asistentes de la Cooperativa de Servicios Especiales Primero de Mayo.
+> **Audiencia:** Administración y operadoras autorizadas con perfil **Caja** de la Cooperativa de Servicios Especiales Primero de Mayo.
 > **Ámbito:** Módulo *Recibos Físicos Históricos 2026* (`FIN-002A`).
+> **Nota de permisos (`AUD-UX2-H01`):** Las operadoras administrativas que digitalizan recibos históricos deben utilizar cada una su cuenta individual autorizada con perfil **Caja** (o **Administrador**). El perfil **Asistente** es solo de lectura y la revisión/conciliación continúa restringida exclusivamente a **Administrador**.
 
 ## 1. Principio fundamental
 
@@ -25,8 +26,11 @@ Los recibos físicos históricos son **un registro documental independiente**:
    - *Código interno:* p.ej. `SOC-ENERO-2026` (si ya existe, el sistema sugiere `-2`, `-3`, etc.).
    - *Rango:* p.ej. `030260–030402`.
    - *Capacidad teórica:* `143 folios` (`último − primero + 1`). Esta capacidad **no** significa que todos los folios hayan sido emitidos ni reemplaza la meta confirmada.
-5. Si necesita ajustar código interno, serie, ámbito, fecha de corte real, estado activo u observaciones, abra la sección colapsable **Configuración avanzada**.
-6. Pulse **`Guardar talonario`**.
+5. Si necesita ajustar código interno, ámbito, fecha de corte real, estado activo u observaciones, abra la sección colapsable **Configuración avanzada**. La **serie física** está protegida (solo lectura): los sufijos `-2`, `-3` únicamente diferencian códigos internos y **no** crean nuevas series físicas.
+6. Si el rango ingresado se superpone con un talonario **activo o inactivo**, el sistema mostrará una advertencia preventiva sin sugerir crear series artificiales.
+7. Pulse **`Guardar talonario`**.
+
+> **Nota sobre metas en el Panel de Avance:** Si filtra por *Tipo de pagador* (`Socios`, `Inquilinos`, `Terceros`) y no existe una meta específica para ese filtro, el indicador mostrará **«Sin meta específica para este filtro.»**. Retire el filtro para consultar el avance global respecto de la meta administrativa confirmada.
 
 > **Compatibilidad con talonarios existentes:** Al editar un talonario ya registrado (como `SOC-ENERO`), el sistema conserva su código, serie, ámbito y fechas originales salvo que el Administrador los cambie expresamente en *Configuración avanzada*.
 

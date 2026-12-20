@@ -15,6 +15,7 @@ import {
   construirResumenTalonario,
   derivarAmbitoInterno,
   derivarSerieInterna,
+  detectarAdvertenciasSolapamientoTalonario,
   formatearRangoFolios,
   generarCodigoTalonarioSugerido,
   inferirMesDeTalonario,
@@ -352,6 +353,143 @@ describe('UX-002 — Revisión rápida (2 opciones), talonarios simplificados y 
       expect(listarSpy).toHaveBeenCalledWith(
         jasmine.objectContaining({ tipo_pagador: 'inquilino' }),
       );
+    });
+
+    it('R1-C2: detecta advertencias preventivas contra talonarios activos e inactivos sin inducir series artificiales', () => {
+      const activo = crearTalonarioSocEnero();
+      const inactivo: TalonarioHistorico = {
+        ...crearTalonarioSocEnero(),
+        id: 2,
+        codigo_talonario: 'SOC-INACTIVO-2026',
+        rango_desde: 30500,
+        rango_hasta: 30600,
+        activo: false,
+      };
+      const advAct = detectarAdvertenciasSolapamientoTalonario({
+        editandoId: null,
+        tipo: 'socio',
+        serie: 'SOC',
+        folioDesdeTexto: '030300',
+        folioHastaTexto: '030450',
+        talonariosExistentes: [activo, inactivo],
+      });
+      expect(advAct.length).toBe(1);
+      expect(advAct[0].nivel).toBe('error');
+      expect(advAct[0].mensaje).toContain('No cree una serie artificial');
+
+      const advInact = detectarAdvertenciasSolapamientoTalonario({
+        editandoId: null,
+        tipo: 'socio',
+        serie: 'SOC',
+        folioDesdeTexto: '030510',
+        folioHastaTexto: '030550',
+        talonariosExistentes: [activo, inactivo],
+      });
+      expect(advInact.length).toBe(1);
+      expect(advInact[0].nivel).toBe('advertencia');
+      expect(advInact[0].mensaje).toContain('inactivo');
+      expect(advInact[0].mensaje).toContain('no cree una serie artificial');
+    });
+
+    it('R1-C2: protege el campo #tal-serie como readonly en Configuración avanzada', () => {
+      const { fixture, comp } = crearComponente();
+      comp.abrirModalNuevoTalonario();
+      comp.talAvanzadaAbierta.set(true);
+      fixture.detectChanges();
+
+      const serieInput = (fixture.nativeElement as HTMLElement).querySelector('#tal-serie') as HTMLInputElement | null;
+      expect(serieInput).not.toBeNull();
+      expect(serieInput?.readOnly).toBeTrue();
+    });
+
+    it('R1-C3: buscarRecibos descarta respuestas y errores obsoletos en orden inverso y mantiene buscandoLista consistente', async () => {
+      let res1!: (v: { items: ReciboHistoricoResumen[]; total_count: number }) => void;
+      let res2!: (v: { items: ReciboHistoricoResumen[]; total_count: number }) => void;
+      let call = 0;
+      const listarSpy = jasmine.createSpy('listarRecibos').and.callFake(() => {
+        call++;
+        return new Promise(resolve => {
+          if (call === 1) res1 = resolve;
+          else res2 = resolve;
+        });
+      });
+
+      const { comp } = crearComponente({ listarRecibos: listarSpy });
+      const p1 = comp.buscarRecibos(true);
+      const p2 = comp.buscarRecibos(true);
+
+      res2({ items: [crearReciboApertura()], total_count: 1 });
+      await p2;
+      expect(comp.buscandoLista()).toBeFalse();
+      expect(comp.listaRecibos()[0].id).toBe(30261);
+
+      // Respuesta obsoleta llega después: NO debe sobrescribir ni alterar estado
+      res1({ items: [{ ...crearReciboApertura(), id: 99999 }], total_count: 99 });
+      await p1;
+      expect(comp.listaRecibos()[0].id).toBe(30261);
+      expect(comp.totalRecibos()).toBe(1);
+    });
+
+    it('R1-C3: cargarPanelAvance descarta respuestas obsoletas en orden inverso', async () => {
+      let res1!: (v: Awaited<ReturnType<RecibosHistoricosService['obtenerPanelAvance']>>) => void;
+      let res2!: (v: Awaited<ReturnType<RecibosHistoricosService['obtenerPanelAvance']>>) => void;
+      let call = 0;
+      const panelBase = {
+        fecha_desde_efectiva: '2026-01-01',
+        fecha_hasta_efectiva: '2026-12-31',
+        cobertura_meta: 'SIN_META' as const,
+        total_documentos: 0,
+        conciliados: 0,
+        reconocidos_faltantes: 0,
+        pendientes_revision: 0,
+        observados: 0,
+        anulados: 0,
+        cantidad_esperada: null,
+        faltantes_para_meta: null,
+        porcentaje_captura: null,
+        excede_esperado: false,
+        monto_reconocido_faltante: 0,
+        monto_provisional_pendiente: 0,
+        monto_conciliado_existente: 0,
+        monto_cierre_referencia: null,
+        por_estado: [],
+        por_operador: [],
+        faltantes_estado: 'SIN_TALONARIO' as const,
+        faltantes_numeracion: [],
+      };
+      const panelSpy = jasmine.createSpy('obtenerPanelAvance').and.callFake(() => {
+        call++;
+        return new Promise(resolve => {
+          if (call === 1) res1 = resolve;
+          else res2 = resolve;
+        });
+      });
+
+      const { comp } = crearComponente({ obtenerPanelAvance: panelSpy });
+      const p1 = comp.cargarPanelAvance();
+      const p2 = comp.cargarPanelAvance();
+
+      res2({ ...panelBase, total_documentos: 20 });
+      await p2;
+      expect(comp.panel()?.total_documentos).toBe(20);
+
+      res1({ ...panelBase, total_documentos: 5 });
+      await p1;
+      expect(comp.panel()?.total_documentos).toBe(20);
+    });
+
+    it('R1-C4 y R1-C5: aplica contraste dark:text-* en modal y muestra "Sin meta específica para este filtro."', async () => {
+      const { fixture, comp } = crearComponente();
+      await comp.abrirDetalle(30261);
+      comp.tabActiva.set('panel');
+      comp.panelTipoPagador.set('socio');
+      await comp.cargarPanelAvance();
+      fixture.detectChanges();
+
+      const el = fixture.nativeElement as HTMLElement;
+      expect(el.textContent).toContain('Sin meta específica para este filtro.');
+      expect(el.innerHTML).toContain('dark:text-gray-200');
+      expect(el.innerHTML).toContain('dark:text-gray-100');
     });
   });
 });

@@ -52,6 +52,7 @@ import {
   construirResumenTalonario,
   derivarAmbitoInterno,
   derivarSerieInterna,
+  detectarAdvertenciasSolapamientoTalonario,
   etiquetaTipoTalonario,
   formatearNombreTalonarioAmigable,
   formatearNumeroFolio,
@@ -707,6 +708,8 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 <div class="mt-1 text-lg font-bold text-brand-700 dark:text-brand-200">
                   @if (p.cantidad_esperada !== null) {
                     {{ p.porcentaje_captura | number:'1.1-1' }}%
+                  } @else if (panelTipoPagador()) {
+                    <span class="text-xs font-semibold leading-tight">Sin meta específica para este filtro.</span>
                   } @else {
                     Por determinar
                   }
@@ -714,8 +717,10 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 <p class="mt-0.5 text-[10px] text-gray-600 dark:text-gray-300">
                   @if (p.cantidad_esperada !== null) {
                     {{ p.total_documentos }} / {{ p.cantidad_esperada }} ({{ p.cobertura_meta }})
+                  } @else if (panelTipoPagador()) {
+                    Retire el filtro de tipo de pagador para consultar el avance global.
                   } @else {
-                    Meta no confirmada
+                    Meta administrativa no confirmada
                   }
                 </p>
               </div>
@@ -1060,8 +1065,8 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               </div>
             }
 
-            <div class="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
-              <div>Fecha recibo: <strong>{{ det.cabecera.fecha_recibo }}</strong></div>
+            <div class="grid grid-cols-2 gap-2 text-xs text-gray-700 dark:text-gray-200 sm:grid-cols-4">
+              <div>Fecha recibo: <strong class="text-gray-900 dark:text-white">{{ det.cabecera.fecha_recibo }}</strong></div>
               <div>
                 Estado:
                 <span class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
@@ -1070,12 +1075,12 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                   {{ etiquetaEstado(det.cabecera) }}
                 </span>
               </div>
-              <div>Atribución: <strong>{{ det.cabecera.atribucion_estado }}</strong></div>
+              <div>Atribución: <strong class="text-gray-900 dark:text-white">{{ det.cabecera.atribucion_estado }}</strong></div>
               <div>{{ det.cabecera.regularizacion_tarjetas ? 'Importe documental' : 'Total' }}:
-                <strong>S/ {{ (det.cabecera.regularizacion_tarjetas?.importe_documental ?? det.cabecera.total_general) | number:'1.2-2' }}</strong></div>
-              <div>Digitador: <strong>{{ det.cabecera.operador_nombre ?? '-' }}</strong></div>
-              <div>Fuente: <strong>{{ det.cabecera.fuente_documento }}</strong></div>
-              <div class="col-span-2">Evidencia actual: <strong>{{ det.cabecera.evidencia_conciliacion ?? '-' }}</strong></div>
+                <strong class="font-mono text-gray-900 dark:text-white">S/ {{ (det.cabecera.regularizacion_tarjetas?.importe_documental ?? det.cabecera.total_general) | number:'1.2-2' }}</strong></div>
+              <div>Digitador: <strong class="text-gray-900 dark:text-white">{{ det.cabecera.operador_nombre ?? '-' }}</strong></div>
+              <div>Fuente: <strong class="text-gray-900 dark:text-white">{{ det.cabecera.fuente_documento }}</strong></div>
+              <div class="col-span-2">Evidencia actual: <strong class="text-gray-900 dark:text-white">{{ det.cabecera.evidencia_conciliacion ?? '-' }}</strong></div>
             </div>
 
             @if (det.cabecera.enlace_erp_invalido) {
@@ -1113,9 +1118,9 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 </dl>
               }
             } @else if (!modoEdicionDetalle()) {
-              <table class="w-full text-left text-xs">
+              <table class="w-full text-left text-xs text-gray-800 dark:text-gray-100">
                 <thead>
-                  <tr class="border-b text-gray-500">
+                  <tr class="border-b border-gray-200 text-gray-500 dark:border-gray-700 dark:text-gray-300">
                     <th class="py-1">Concepto</th>
                     <th class="py-1">Período</th>
                     <th class="py-1">Método / Ref</th>
@@ -1124,11 +1129,11 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 </thead>
                 <tbody>
                   @for (l of det.detalle; track l.id) {
-                    <tr class="border-b border-gray-100 dark:border-gray-800">
+                    <tr class="border-b border-gray-100 text-gray-800 dark:border-gray-800 dark:text-gray-100">
                       <td class="py-1">{{ l.concepto_descripcion }}</td>
                       <td class="py-1">{{ l.periodo_anio || '-' }}/{{ l.periodo_mes || '-' }}</td>
                       <td class="py-1">{{ l.metodo_pago }} {{ l.referencia_bancaria ? '(' + l.referencia_bancaria + ')' : '' }}</td>
-                      <td class="py-1 text-right font-mono">S/ {{ l.monto | number:'1.2-2' }}</td>
+                      <td class="py-1 text-right font-mono font-semibold text-gray-900 dark:text-white">S/ {{ l.monto | number:'1.2-2' }}</td>
                     </tr>
                   }
                 </tbody>
@@ -1388,17 +1393,17 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               </div>
             }
 
-            <div class="space-y-1 text-xs">
-              <div class="font-bold">Historial de versiones ({{ det.versiones.length }})</div>
+            <div class="space-y-1 text-xs text-gray-800 dark:text-gray-100">
+              <div class="font-bold text-gray-900 dark:text-white">Historial de versiones ({{ det.versiones.length }})</div>
               @for (v of det.versiones; track v.id) {
-                <div class="rounded bg-gray-50 px-2.5 py-1.5 dark:bg-gray-800">
+                <div class="rounded bg-gray-50 px-2.5 py-1.5 text-gray-800 dark:bg-gray-800 dark:text-gray-100">
                   <div>
                     v{{ v.version_numero }} · {{ v.tipo_evento }}
                     ({{ v.estado_anterior ? etiquetaEstadoCodigo(v.estado_anterior) : '-' }} → {{ etiquetaEstadoCodigo(v.estado_nuevo) }})
                     · {{ v.motivo }} · {{ v.actor_nombre ?? '-' }}
                   </div>
                   @if (v.snapshot_antes && v.snapshot_despues) {
-                    <div class="mt-0.5 font-mono text-[11px] text-gray-500">
+                    <div class="mt-0.5 font-mono text-[11px] text-gray-500 dark:text-gray-400">
                       Antes: total={{ v.snapshot_antes['total_general'] }} fecha={{ v.snapshot_antes['fecha_recibo'] }} → Después: total={{ v.snapshot_despues['total_general'] }} fecha={{ v.snapshot_despues['fecha_recibo'] }}
                     </div>
                   }
@@ -1546,26 +1551,39 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 </p>
               </div>
 
+              <!-- R1-C2: Advertencias preventivas de solapamiento (activos e inactivos) -->
+              @if (advertenciasTalonarioModal().length > 0) {
+                <div role="status" aria-live="polite" class="space-y-1.5 rounded-xl border border-amber-300 bg-amber-50 p-3 text-[11px] text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100">
+                  <div class="font-bold">Advertencias preventivas de rango y serie</div>
+                  @for (adv of advertenciasTalonarioModal(); track adv.talonarioCodigo + ':' + adv.nivel) {
+                    <p>{{ adv.mensaje }}</p>
+                  }
+                </div>
+              }
+
               <!-- Sección colapsable Configuración avanzada -->
               <div class="rounded-xl border border-gray-200 dark:border-gray-700">
                 <button type="button" (click)="talAvanzadaAbierta.set(!talAvanzadaAbierta())"
                         class="flex w-full items-center justify-between px-4 py-2.5 text-left font-semibold text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800">
                   <span>Configuración avanzada</span>
-                  <span class="text-[11px] text-gray-500">{{ talAvanzadaAbierta() ? 'Ocultar ▲' : 'Mostrar ▼' }}</span>
+                  <span class="text-[11px] text-gray-500 dark:text-gray-400">{{ talAvanzadaAbierta() ? 'Ocultar ▲' : 'Mostrar ▼' }}</span>
                 </button>
                 @if (talAvanzadaAbierta()) {
                   <div class="grid grid-cols-1 gap-3 border-t border-gray-200 p-4 sm:grid-cols-2 dark:border-gray-700">
                     <div>
-                      <label for="tal-codigo" class="mb-1 block text-[11px] text-gray-500">Código interno</label>
+                      <label for="tal-codigo" class="mb-1 block text-[11px] text-gray-500 dark:text-gray-300">Código interno</label>
                       <input id="tal-codigo" type="text"
                              class="h-8 w-full rounded border border-gray-300 px-2 font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
                              [value]="nuevoTalCodigo()" (input)="nuevoTalCodigo.set(asValue($event))"/>
                     </div>
                     <div>
-                      <label for="tal-serie" class="mb-1 block text-[11px] text-gray-500">Serie interna</label>
-                      <input id="tal-serie" type="text"
-                             class="h-8 w-full rounded border border-gray-300 px-2 font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                             [value]="nuevoTalSerie()" (input)="nuevoTalSerie.set(asValue($event))"/>
+                      <label for="tal-serie" class="mb-1 block text-[11px] text-gray-500 dark:text-gray-300">Serie física (protegida)</label>
+                      <input id="tal-serie" type="text" [readonly]="true"
+                             class="h-8 w-full cursor-not-allowed rounded border border-gray-300 bg-gray-100 px-2 font-mono text-xs text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300"
+                             [value]="editandoTalonarioId() !== null ? nuevoTalSerie() : resumenTalonarioModal().serieInterna"/>
+                      <p class="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400">
+                        Derivada del tipo o preservada del registro original. Los sufijos -2/-3 solo diferencian códigos internos.
+                      </p>
                     </div>
                     <div>
                       <label for="tal-ambito" class="mb-1 block text-[11px] text-gray-500">Ámbito / Libro</label>
@@ -1743,6 +1761,9 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly pageSize = 50;
   readonly paginaActual = signal(0);
   readonly totalRecibos = signal(0);
+  readonly buscandoLista = signal(false);
+  private buscarSeq = 0;
+  private panelSeq = 0;
   readonly filtroAnio = signal(2026);
   readonly filtroMes = signal<number | null>(null);
   readonly filtroTipoPagador = signal('');
@@ -1898,6 +1919,20 @@ export class RecibosHistoricosComponent implements OnInit {
     if (!tipo) return lista;
     return lista.filter(t => t.tipo_pagador_objetivo === tipo || t.tipo_pagador_objetivo === 'mixto');
   });
+
+  readonly advertenciasTalonarioModal = computed(() =>
+    detectarAdvertenciasSolapamientoTalonario({
+      editandoId: this.editandoTalonarioId(),
+      tipo: this.nuevoTalTipo(),
+      serie:
+        this.editandoTalonarioId() !== null
+          ? this.nuevoTalSerie()
+          : derivarSerieInterna(this.nuevoTalTipo()),
+      folioDesdeTexto: this.talDesdeTexto(),
+      folioHastaTexto: this.talHastaTexto(),
+      talonariosExistentes: this.talonarios(),
+    }),
+  );
 
   readonly resumenTalonarioModal = computed(() => {
     const editId = this.editandoTalonarioId();
@@ -2121,6 +2156,7 @@ export class RecibosHistoricosComponent implements OnInit {
 
   cambiarFiltroAnio(anio: number | null): void {
     const a = anio && anio >= 2020 && anio <= 2035 ? anio : 2026;
+    this.buscarSeq++;
     this.filtroAnio.set(a);
     const r = calcularRangoFechasMes(a, this.filtroMes());
     this.filtroDesde.set(r.desde);
@@ -2128,6 +2164,7 @@ export class RecibosHistoricosComponent implements OnInit {
   }
 
   cambiarFiltroMes(mes: number | null): void {
+    this.buscarSeq++;
     this.filtroMes.set(mes);
     const r = calcularRangoFechasMes(this.filtroAnio(), mes);
     this.filtroDesde.set(r.desde);
@@ -2135,6 +2172,8 @@ export class RecibosHistoricosComponent implements OnInit {
   }
 
   async buscarRecibos(resetPagina = false): Promise<void> {
+    const seq = ++this.buscarSeq;
+    this.buscandoLista.set(true);
     this.errorGlobal.set(null);
     if (resetPagina) this.paginaActual.set(0);
     try {
@@ -2149,10 +2188,16 @@ export class RecibosHistoricosComponent implements OnInit {
         limit: this.pageSize,
         offset: this.paginaActual() * this.pageSize,
       });
+      if (seq !== this.buscarSeq) return;
       this.listaRecibos.set(res.items);
       this.totalRecibos.set(res.total_count);
     } catch (e) {
+      if (seq !== this.buscarSeq) return;
       this.errorGlobal.set(e instanceof Error ? e.message : 'Error listando recibos.');
+    } finally {
+      if (seq === this.buscarSeq) {
+        this.buscandoLista.set(false);
+      }
     }
   }
 
@@ -2713,6 +2758,7 @@ export class RecibosHistoricosComponent implements OnInit {
   }
 
   async cargarPanelAvance(): Promise<void> {
+    const seq = ++this.panelSeq;
     this.errorGlobal.set(null);
     try {
       const anio = this.panelAnio() || 2026;
@@ -2727,8 +2773,10 @@ export class RecibosHistoricosComponent implements OnInit {
         anio_meta: anio,
         mes_meta: mes,
       });
+      if (seq !== this.panelSeq) return;
       this.panel.set(p);
     } catch (e) {
+      if (seq !== this.panelSeq) return;
       this.errorGlobal.set(e instanceof Error ? e.message : 'Error cargando panel de avance.');
     }
   }
@@ -2832,7 +2880,7 @@ export class RecibosHistoricosComponent implements OnInit {
       : (this.nuevoTalCodigo().trim().toUpperCase() || resumen.codigoSugerido);
     const serieFinal = this.editandoTalonarioId() !== null
       ? (this.nuevoTalSerie().trim().toUpperCase() || derivarSerieInterna(this.nuevoTalTipo()))
-      : (this.nuevoTalSerie().trim().toUpperCase() || derivarSerieInterna(this.nuevoTalTipo()));
+      : derivarSerieInterna(this.nuevoTalTipo());
     const ambitoFinal = this.editandoTalonarioId() !== null
       ? (this.nuevoTalAmbito().trim().toUpperCase() || derivarAmbitoInterno(this.talAnio()))
       : (this.nuevoTalAmbito().trim().toUpperCase() || derivarAmbitoInterno(this.talAnio()));

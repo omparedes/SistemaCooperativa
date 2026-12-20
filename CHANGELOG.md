@@ -14,6 +14,12 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 - **Dos opciones principales de revisión (`UX-002.01`):** *Ingreso faltante* y *Conciliar con pago existente* en dos columnas equilibradas. *Cubierto por saldo inicial o apertura* se oculta visualmente en el flujo operativo sin eliminar enums, contratos ni registros históricos (se muestran como solo lectura sin reclasificación automática).
 - **Registro simplificado de talonarios (`UX-002.05`–`07`):** 5 campos principales (*Mes, Año, Tipo, Primer número, Último número*), resumen en vivo con código sugerido determinístico sin colisiones (`SOC-ENERO-2026`, `-2`, `-3`), preservación de ceros iniciales, cálculo de capacidad teórica del rango y sección colapsable *Configuración avanzada*. Compatibilidad total al editar talonarios existentes (`SOC-ENERO`).
 - **Organización mensual y panel de avance (`UX-002.08`–`09`):** Filtros por Año, Mes y Tipo de pagador en *Búsqueda y Revisión*; *Panel de Avance* reorganizado con 7 KPIs (separando capacidad teórica vs meta confirmada *Por determinar* e individuales vs regularizaciones) y botones *+ Nuevo talonario* y *Configurar meta* en modales adaptados al viewport.
+- **Remediación focalizada (`UX-002.R1`):**
+  - *Protección preventiva de series y folios (`AUD-UX2-H02`):* campo `#tal-serie` en solo lectura dentro de *Configuración avanzada*; advertencias preventivas contra talonarios **activos e inactivos** sin inducir creación de series artificiales. *(La garantía global de unicidad en BD permanece registrada como deuda técnica independiente).*
+  - *Control de búsquedas asíncronas (`AUD-UX2-H03`):* tokens monotónicos `buscarSeq` / `panelSeq` y estado `buscandoLista` que descartan respuestas y errores obsoletos.
+  - *Contraste en tema oscuro (`AUD-UX2-H04`):* clases `dark:text-*` aplicadas a metadatos, tabla de conceptos e historial dentro del modal.
+  - *Claridad de metas (`AUD-UX2-H05`):* mensaje **«Sin meta específica para este filtro.»** al filtrar por tipo de pagador sin meta específica.
+  - *Permisos operativos (`AUD-UX2-H01`):* guía operativa actualizada precisando uso de cuentas individuales autorizadas con perfil **Caja** para digitalización (sin cambios de RBAC, RLS ni RPC).
 
 ---
 
