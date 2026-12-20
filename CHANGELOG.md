@@ -5,6 +5,18 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ---
 
+## [2.6.2] - Candidato UX-002 (Pendiente de liberación)
+
+> *Nota de versionado:* Candidato de simplificación operativa y ergonomía frontend preparado en la rama `feat/ux-002-simplificacion-operativa-historicos` sobre la base productiva `v2.6.1` (`c4b4899`). **No publicado aún en producción.** Sin cambios SQL ni migración `00114`. Los recibos físicos históricos no generan automáticamente nuevos ingresos ERP ni alteran saldos, caja diaria ni correlativo `RIB-`. `H-06`, `DEBT-PAY-001`, `DEBT-RIB-001`, `HALL-UX-08`, `DA-01..DA-10` y `ACT-FIN-006` permanecen abiertos.
+
+### Simplificación Operativa de la Auditoría Documental 2026 (`UX-002`)
+- **Ventana modal corregida (`UX-002.03`):** Se resolvió el recorte superior causado por `z-50` debajo del encabezado principal (`z-99999`). Los modales de revisión, talonarios y meta ahora usan `z-[100000]` con estructura de 3 regiones (encabezado fijo, cuerpo central desplazable y pie fijo con botones siempre visibles).
+- **Dos opciones principales de revisión (`UX-002.01`):** *Ingreso faltante* y *Conciliar con pago existente* en dos columnas equilibradas. *Cubierto por saldo inicial o apertura* se oculta visualmente en el flujo operativo sin eliminar enums, contratos ni registros históricos (se muestran como solo lectura sin reclasificación automática).
+- **Registro simplificado de talonarios (`UX-002.05`–`07`):** 5 campos principales (*Mes, Año, Tipo, Primer número, Último número*), resumen en vivo con código sugerido determinístico sin colisiones (`SOC-ENERO-2026`, `-2`, `-3`), preservación de ceros iniciales, cálculo de capacidad teórica del rango y sección colapsable *Configuración avanzada*. Compatibilidad total al editar talonarios existentes (`SOC-ENERO`).
+- **Organización mensual y panel de avance (`UX-002.08`–`09`):** Filtros por Año, Mes y Tipo de pagador en *Búsqueda y Revisión*; *Panel de Avance* reorganizado con 7 KPIs (separando capacidad teórica vs meta confirmada *Por determinar* e individuales vs regularizaciones) y botones *+ Nuevo talonario* y *Configurar meta* en modales adaptados al viewport.
+
+---
+
 ## [2.6.1] - Candidato UX-001.R1 (Pendiente de liberación)
 
 > *Nota de versionado:* Candidato de optimización operativa frontend preparado en la rama `feat/ux-001-revision-rapida-recibos-historicos` sobre la línea base productiva `v2.6.0` (`33213a7`). **No publicado aún en producción.** Sin cambios SQL ni migración `00114`. Los recibos físicos históricos no generan automáticamente nuevos ingresos ERP ni alteran saldos, caja diaria ni correlativo `RIB-`. `H-06`, `DEBT-PAY-001` y `DEBT-RIB-001` permanecen abiertos.

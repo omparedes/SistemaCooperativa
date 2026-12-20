@@ -26,11 +26,38 @@ export interface AppVersionMetadata {
 }
 
 export const APP_VERSION_DATA: AppVersionMetadata = {
-  versionActual: '2.6.1',
+  versionActual: '2.6.2',
   fechaActualizacion: 'Diciembre 2026',
   ambiente: 'Producción',
   arquitectura: 'Angular 22 Standalone · Supabase PostgreSQL 17 · Tailwind CSS v4',
   historial: [
+    {
+      version: '2.6.2',
+      fecha: '20/12/2026',
+      titulo: 'Candidato UX-002 (Pendiente de liberación): Simplificación operativa y ergonomía de recibos históricos 2026',
+      tipo: 'Parche',
+      resumenAdministrativo: [
+        'Corrección prioritaria de la ventana modal de revisión histórica: ahora se muestra completa sobre el encabezado principal, con bordes redondeados visibles, encabezado fijo, contenido central desplazable y pie fijo con los botones de confirmación siempre accesibles.',
+        'Revisión rápida simplificada a dos opciones principales equilibradas: Ingreso faltante ("El recibo físico corresponde a un pago que no está registrado en el ERP.") y Conciliar con pago existente ("El recibo físico corresponde a un pago ya registrado en el ERP."), conservando Observado, Pendiente de revisión y Anulado como opciones secundarias.',
+        'La opción Cubierto por saldo inicial o apertura se oculta del flujo operativo habitual sin eliminar datos ni contratos históricos; los registros previamente clasificados así se muestran claramente sin reclasificarlos automáticamente.',
+        'Registro simplificado de talonarios físicos en 5 campos principales (Mes, Año, Tipo, Primer número y Último número) con resumen automático, cálculo de capacidad teórica del rango y sección colapsable "Configuración avanzada" para casos excepcionales.',
+        'Organización mensual en Búsqueda y Revisión (Año, Mes, Tipo de pagador, Talonario) y reorganización del Panel de Avance orientado al seguimiento, con botones "+ Nuevo talonario" y "Configurar meta" en ventanas adaptadas a la pantalla.',
+        'Los recibos físicos históricos continúan siendo un registro documental independiente: no crean pagos ERP automáticamente ni alteran saldos, caja diaria ni el correlativo RIB-. Permanecen abiertos H-06, DEBT-PAY-001, DEBT-RIB-001, HALL-UX-08, DA-01..DA-10 y ACT-FIN-006.'
+      ],
+      detallesTecnicos: [
+        {
+          categoria: 'Frontend (Angular 22.3.0 · 100% sin cambios SQL)',
+          items: [
+            'Overlay de modales en z-[100000] (sobre app-header z-99999) con estructura flex de 3 regiones (encabezado fijo, cuerpo scrollable, pie fijo).',
+            'Nuevo helper puro recibos-historicos-talonarios.helper.ts con generación determinística de códigos (evitando colisiones -2/-3), preservación de ceros iniciales en presentación y detección temprana de solapamientos.',
+            'Compatibilidad total con talonarios existentes (p.ej. SOC-ENERO): edición conserva código, serie, ámbito y fechas almacenadas.',
+            'Sin cambios en supabase/, sin migración 00114 y sin modificaciones en FIN-004.1, FIN-005 ni FIN-006.'
+          ]
+        }
+      ],
+      commits: [],
+      migraciones: []
+    },
     {
       version: '2.6.1',
       fecha: '20/12/2026',
