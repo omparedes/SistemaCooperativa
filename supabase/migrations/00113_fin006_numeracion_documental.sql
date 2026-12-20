@@ -360,15 +360,64 @@ LANGUAGE sql IMMUTABLE SET search_path = '' AS $$
   ) AT TIME ZONE 'America/Lima')::integer;
 $$;
 
--- Evalúa contexto operativo (obligaciones / ocupaciones), no solo identidad del pagador
+-- Lógica única de alcance operativo (reutilizada antes y después de insertar public.pagos)
+CREATE OR REPLACE FUNCTION fin006_privado.determinar_alcance_contexto(
+  p_socio_id     bigint,
+  p_inquilino_id bigint,
+  p_ids_montos   bigint[]
+)
+RETURNS text
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_cnt_socio integer := 0;
+  v_cnt_inq   integer := 0;
+  v_cnt_alm   integer := 0;
+BEGIN
+  IF p_ids_montos IS NOT NULL AND array_length(p_ids_montos, 1) > 0 THEN
+    SELECT
+      count(*) FILTER (WHERE m.socio_id IS NOT NULL AND nullif(to_jsonb(m) ->> 'inquilino_id', '') IS NULL),
+      count(*) FILTER (WHERE nullif(to_jsonb(m) ->> 'inquilino_id', '') IS NOT NULL AND m.socio_id IS NULL),
+      count(*) FILTER (WHERE pu.tipo_espacio = 'Almacen')
+    INTO v_cnt_socio, v_cnt_inq, v_cnt_alm
+    FROM public.montos_por_cobrar m
+    LEFT JOIN public.puestos pu ON pu.id = m.puesto_id
+    WHERE m.id = ANY(p_ids_montos);
+  END IF;
+
+  IF (v_cnt_socio > 0 AND v_cnt_inq > 0) OR (p_socio_id IS NOT NULL AND v_cnt_inq > 0)
+     OR (p_inquilino_id IS NOT NULL AND v_cnt_socio > 0) THEN
+    RETURN 'MIXTO';
+  END IF;
+
+  IF p_socio_id IS NOT NULL AND v_cnt_alm > 0 AND p_ids_montos IS NOT NULL THEN
+    IF EXISTS (
+      SELECT 1
+      FROM public.montos_por_cobrar m
+      LEFT JOIN public.puestos pu ON pu.id = m.puesto_id
+      WHERE m.id = ANY(p_ids_montos)
+        AND coalesce(pu.tipo_espacio, '') <> 'Almacen'
+    ) THEN
+      RETURN 'MIXTO';
+    END IF;
+  END IF;
+
+  IF p_socio_id IS NOT NULL THEN
+    RETURN 'SOCIO';
+  END IF;
+  IF p_inquilino_id IS NOT NULL THEN
+    RETURN 'INQUILINO';
+  END IF;
+  RETURN 'COMUN';
+END;
+$$;
+
+-- Delega en determinar_alcance_contexto para no duplicar reglas de negocio
 CREATE OR REPLACE FUNCTION fin006_privado.determinar_alcance_pago(p_pago_id bigint)
 RETURNS text
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
-  v_pago        record;
-  v_cnt_socio   integer := 0;
-  v_cnt_inq     integer := 0;
-  v_cnt_alm     integer := 0;
+  v_pago record;
+  v_ids  bigint[];
 BEGIN
   SELECT p.id, p.socio_id, p.inquilino_id
   INTO v_pago
@@ -379,46 +428,14 @@ BEGIN
     RETURN 'COMUN';
   END IF;
 
-  SELECT
-    count(*) FILTER (WHERE m.socio_id IS NOT NULL AND nullif(to_jsonb(m) ->> 'inquilino_id', '') IS NULL),
-    count(*) FILTER (WHERE nullif(to_jsonb(m) ->> 'inquilino_id', '') IS NOT NULL AND m.socio_id IS NULL),
-    count(*) FILTER (WHERE pu.tipo_espacio = 'Almacen')
-  INTO v_cnt_socio, v_cnt_inq, v_cnt_alm
+  SELECT coalesce(array_agg(dp.monto_id ORDER BY dp.monto_id ASC), '{}'::bigint[])
+  INTO v_ids
   FROM public.detalle_pagos dp
-  JOIN public.montos_por_cobrar m ON m.id = dp.monto_id
-  LEFT JOIN public.puestos pu ON pu.id = m.puesto_id
   WHERE dp.pago_id = p_pago_id
     AND dp.deleted_at IS NULL
     AND dp.sustituido_por_version IS NULL;
 
-  IF (v_cnt_socio > 0 AND v_cnt_inq > 0) OR (v_pago.socio_id IS NOT NULL AND v_cnt_inq > 0)
-     OR (v_pago.inquilino_id IS NOT NULL AND v_cnt_socio > 0) THEN
-    RETURN 'MIXTO';
-  END IF;
-
-  IF v_pago.socio_id IS NOT NULL AND v_cnt_alm > 0 THEN
-    -- Si un socio paga simultáneamente obligaciones de puesto titular y almacén, clasificar MIXTO
-    IF EXISTS (
-      SELECT 1
-      FROM public.detalle_pagos dp
-      JOIN public.montos_por_cobrar m ON m.id = dp.monto_id
-      LEFT JOIN public.puestos pu ON pu.id = m.puesto_id
-      WHERE dp.pago_id = p_pago_id
-        AND dp.deleted_at IS NULL
-        AND dp.sustituido_por_version IS NULL
-        AND coalesce(pu.tipo_espacio, '') <> 'Almacen'
-    ) THEN
-      RETURN 'MIXTO';
-    END IF;
-  END IF;
-
-  IF v_pago.socio_id IS NOT NULL THEN
-    RETURN 'SOCIO';
-  END IF;
-  IF v_pago.inquilino_id IS NOT NULL THEN
-    RETURN 'INQUILINO';
-  END IF;
-  RETURN 'COMUN';
+  RETURN fin006_privado.determinar_alcance_contexto(v_pago.socio_id, v_pago.inquilino_id, v_ids);
 END;
 $$;
 
@@ -448,18 +465,18 @@ CREATE TRIGGER trg_fin006_documentos_inmutables
   BEFORE UPDATE ON fin006_privado.documentos_emitidos
   FOR EACH ROW EXECUTE FUNCTION fin006_privado.tg_documentos_inmutables();
 
--- Asignación atómica, concurrentemente segura e idempotente de documento visible
-CREATE OR REPLACE FUNCTION fin006_privado.asignar_documento_pago(
-  p_pago_id    bigint,
-  p_actor      uuid,
-  p_emision_at timestamptz DEFAULT clock_timestamp()
+-- R5A: Reserva preventiva y atómica ANTES de INSERT INTO public.pagos (evita consumir pagos_id_seq / seq_codigo_transaccion en rechazos previsibles)
+CREATE OR REPLACE FUNCTION fin006_privado.reservar_correlativo_pago(
+  p_socio_id     bigint,
+  p_inquilino_id bigint,
+  p_ids_montos   bigint[],
+  p_fecha_pago   timestamptz,
+  p_emision_at   timestamptz DEFAULT clock_timestamp()
 )
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   v_ctrl       record;
-  v_doc        record;
-  v_pago       record;
   v_alcance    text;
   v_ejercicio  integer;
   v_fecha_lima date;
@@ -467,8 +484,10 @@ DECLARE
   v_ultimo     bigint;
   v_siguiente  bigint;
   v_visible    text;
-  v_nuevo_id   bigint;
 BEGIN
+  -- Orden canónico R5B: lock global compartido ANTES de contadores
+  PERFORM pg_advisory_xact_lock_shared(hashtext('fin006_series_global'));
+
   SELECT c.habilitado, c.regla_ejercicio
   INTO v_ctrl
   FROM fin006_privado.control c
@@ -478,43 +497,13 @@ BEGIN
     RETURN NULL;
   END IF;
 
-  -- Bloqueo compartido contra cambios administrativos concurrentes de series
-  PERFORM pg_advisory_xact_lock_shared(hashtext('fin006_series_global'));
-
-  -- Idempotencia: si el pago ya tiene documento asignado, retornarlo sin consumir correlativo
-  SELECT d.*
-  INTO v_doc
-  FROM fin006_privado.documentos_emitidos d
-  WHERE d.pago_id = p_pago_id;
-
-  IF FOUND THEN
-    RETURN jsonb_build_object(
-      'documento_visible', v_doc.identificador_visible,
-      'ejercicio_documental', v_doc.ejercicio,
-      'serie_documental', v_doc.serie,
-      'correlativo', v_doc.correlativo,
-      'estado_documental', v_doc.estado,
-      'reutilizado', true
-    );
-  END IF;
-
-  SELECT p.id, p.codigo_transaccion, p.fecha_pago, p.created_at
-  INTO v_pago
-  FROM public.pagos p
-  WHERE p.id = p_pago_id;
-
-  IF NOT FOUND THEN
-    RETURN NULL;
-  END IF;
-
-  v_ejercicio := fin006_privado.resolver_ejercicio_lima(p_emision_at, v_pago.fecha_pago, v_ctrl.regla_ejercicio);
+  v_ejercicio := fin006_privado.resolver_ejercicio_lima(p_emision_at, p_fecha_pago, v_ctrl.regla_ejercicio);
   v_fecha_lima := (
-    CASE WHEN v_ctrl.regla_ejercicio = 'FECHA_PAGO' THEN v_pago.fecha_pago ELSE p_emision_at END
+    CASE WHEN v_ctrl.regla_ejercicio = 'FECHA_PAGO' THEN p_fecha_pago ELSE p_emision_at END
   AT TIME ZONE 'America/Lima')::date;
 
-  v_alcance := fin006_privado.determinar_alcance_pago(p_pago_id);
+  v_alcance := fin006_privado.determinar_alcance_contexto(p_socio_id, p_inquilino_id, p_ids_montos);
 
-  -- Buscar serie ACTIVA vigente: primero específica del alcance, luego COMUN
   SELECT sc.*
   INTO v_cfg
   FROM fin006_privado.series_config sc
@@ -523,10 +512,10 @@ BEGIN
     AND sc.vigencia_desde <= v_fecha_lima
     AND (sc.vigencia_hasta IS NULL OR sc.vigencia_hasta >= v_fecha_lima)
     AND sc.alcance IN (v_alcance, 'COMUN')
+    AND sc.politica_rectificacion = 'CONSERVAR_VINCULO'
   ORDER BY CASE WHEN sc.alcance = v_alcance THEN 0 ELSE 1 END, sc.version DESC
   LIMIT 1;
 
-  -- R2: mientras FIN-006 esté habilitado, no omitir silenciosamente la numeración ante ausencia de serie vigente
   IF NOT FOUND THEN
     RAISE EXCEPTION 'No existe serie documental ACTIVA y vigente para ejercicio %, alcance % en fecha %.',
       v_ejercicio, v_alcance, v_fecha_lima USING ERRCODE = '22023';
@@ -552,16 +541,58 @@ BEGIN
   SET ultimo_correlativo = v_siguiente, updated_at = clock_timestamp()
   WHERE ejercicio = v_cfg.ejercicio AND serie = v_cfg.serie;
 
+  RETURN jsonb_build_object(
+    'documento_visible', v_visible,
+    'ejercicio_documental', v_cfg.ejercicio,
+    'serie_documental', v_cfg.serie,
+    'correlativo', v_siguiente,
+    'config_id', v_cfg.id,
+    'config_version', v_cfg.version,
+    'alcance_aplicado', v_alcance,
+    'fecha_emision', p_emision_at,
+    'ejercicio_regla', v_ctrl.regla_ejercicio
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION fin006_privado.registrar_documento_reservado(
+  p_pago_id    bigint,
+  p_codigo_rib text,
+  p_fecha_pago timestamptz,
+  p_created_at timestamptz,
+  p_actor      uuid,
+  p_reserva    jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_nuevo_id bigint;
+BEGIN
+  IF p_reserva IS NULL THEN
+    RETURN NULL;
+  END IF;
+
   INSERT INTO fin006_privado.documentos_emitidos (
     pago_id, codigo_rib, ejercicio, serie, correlativo, identificador_visible,
     config_id, config_version, alcance_aplicado,
     fecha_pago, fecha_emision, fecha_registro, fecha_inicio_tx,
     ejercicio_regla, estado, responsable
   ) VALUES (
-    v_pago.id, v_pago.codigo_transaccion, v_cfg.ejercicio, v_cfg.serie, v_siguiente, v_visible,
-    v_cfg.id, v_cfg.version, v_alcance,
-    v_pago.fecha_pago, p_emision_at, v_pago.created_at, transaction_timestamp(),
-    v_ctrl.regla_ejercicio, 'EMITIDO', p_actor
+    p_pago_id, p_codigo_rib,
+    (p_reserva ->> 'ejercicio_documental')::integer,
+    p_reserva ->> 'serie_documental',
+    (p_reserva ->> 'correlativo')::bigint,
+    p_reserva ->> 'documento_visible',
+    (p_reserva ->> 'config_id')::bigint,
+    (p_reserva ->> 'config_version')::integer,
+    p_reserva ->> 'alcance_aplicado',
+    p_fecha_pago,
+    (p_reserva ->> 'fecha_emision')::timestamptz,
+    p_created_at,
+    transaction_timestamp(),
+    p_reserva ->> 'ejercicio_regla',
+    'EMITIDO',
+    p_actor
   )
   RETURNING id INTO v_nuevo_id;
 
@@ -569,26 +600,86 @@ BEGIN
   VALUES (
     'DOCUMENTO', v_nuevo_id, 'EMITIR',
     jsonb_build_object(
-      'pago_id', v_pago.id,
-      'codigo_rib', v_pago.codigo_transaccion,
-      'identificador_visible', v_visible,
-      'ejercicio', v_cfg.ejercicio,
-      'serie', v_cfg.serie,
-      'correlativo', v_siguiente,
-      'alcance', v_alcance,
-      'config_version', v_cfg.version
+      'pago_id', p_pago_id,
+      'codigo_rib', p_codigo_rib,
+      'identificador_visible', p_reserva ->> 'documento_visible',
+      'ejercicio', (p_reserva ->> 'ejercicio_documental')::integer,
+      'serie', p_reserva ->> 'serie_documental',
+      'correlativo', (p_reserva ->> 'correlativo')::bigint,
+      'alcance', p_reserva ->> 'alcance_aplicado',
+      'config_version', (p_reserva ->> 'config_version')::integer
     ),
-    'Emisión documental automática para pago ' || v_pago.codigo_transaccion,
+    'Emisión documental automática para pago ' || p_codigo_rib,
     p_actor
   );
 
   RETURN jsonb_build_object(
-    'documento_visible', v_visible,
-    'ejercicio_documental', v_cfg.ejercicio,
-    'serie_documental', v_cfg.serie,
-    'correlativo', v_siguiente,
+    'documento_visible', p_reserva ->> 'documento_visible',
+    'ejercicio_documental', (p_reserva ->> 'ejercicio_documental')::integer,
+    'serie_documental', p_reserva ->> 'serie_documental',
+    'correlativo', (p_reserva ->> 'correlativo')::bigint,
     'estado_documental', 'EMITIDO',
     'reutilizado', false
+  );
+END;
+$$;
+
+-- Asignación atómica, concurrentemente segura e idempotente (reutiliza reservar + registrar)
+CREATE OR REPLACE FUNCTION fin006_privado.asignar_documento_pago(
+  p_pago_id    bigint,
+  p_actor      uuid,
+  p_emision_at timestamptz DEFAULT clock_timestamp()
+)
+RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE
+  v_doc     record;
+  v_pago    record;
+  v_ids     bigint[];
+  v_reserva jsonb;
+BEGIN
+  -- Idempotencia primero
+  SELECT d.*
+  INTO v_doc
+  FROM fin006_privado.documentos_emitidos d
+  WHERE d.pago_id = p_pago_id;
+
+  IF FOUND THEN
+    RETURN jsonb_build_object(
+      'documento_visible', v_doc.identificador_visible,
+      'ejercicio_documental', v_doc.ejercicio,
+      'serie_documental', v_doc.serie,
+      'correlativo', v_doc.correlativo,
+      'estado_documental', v_doc.estado,
+      'reutilizado', true
+    );
+  END IF;
+
+  SELECT p.id, p.codigo_transaccion, p.socio_id, p.inquilino_id, p.fecha_pago, p.created_at
+  INTO v_pago
+  FROM public.pagos p
+  WHERE p.id = p_pago_id;
+
+  IF NOT FOUND THEN
+    RETURN NULL;
+  END IF;
+
+  SELECT coalesce(array_agg(dp.monto_id ORDER BY dp.monto_id ASC), '{}'::bigint[])
+  INTO v_ids
+  FROM public.detalle_pagos dp
+  WHERE dp.pago_id = p_pago_id
+    AND dp.deleted_at IS NULL
+    AND dp.sustituido_por_version IS NULL;
+
+  v_reserva := fin006_privado.reservar_correlativo_pago(
+    v_pago.socio_id, v_pago.inquilino_id, v_ids, v_pago.fecha_pago, p_emision_at
+  );
+  IF v_reserva IS NULL THEN
+    RETURN NULL;
+  END IF;
+
+  RETURN fin006_privado.registrar_documento_reservado(
+    v_pago.id, v_pago.codigo_transaccion, v_pago.fecha_pago, v_pago.created_at, p_actor, v_reserva
   );
 END;
 $$;
@@ -1001,6 +1092,12 @@ BEGIN
     HAVING count(DISTINCT m.puesto_id) = 1;
   END IF;
 
+  -- R5A: Validar y reservar correlativo documental ANTES de INSERT INTO public.pagos
+  -- Evita consumir pagos_id_seq y seq_codigo_transaccion ante rechazos documentales previsibles.
+  v_doc_info := fin006_privado.reservar_correlativo_pago(
+    p_socio_id, p_inquilino_id, v_ids_vistos, v_fecha_eff, clock_timestamp()
+  );
+
   INSERT INTO public.pagos (
     puesto_id, socio_id, inquilino_id, monto_total, metodo_pago, comprobante, observacion,
     created_by, fecha_pago, idempotency_key, idempotency_hash, idempotency_actor,
@@ -1056,8 +1153,12 @@ BEGIN
     END IF;
   END IF;
 
-  -- FIN-006: asignar documento visible solo si habilitado y con serie ACTIVA para el ejercicio
-  v_doc_info := fin006_privado.asignar_documento_pago(v_pago_id, v_actor, clock_timestamp());
+  -- R5A: Registrar documento previamente reservado (si FIN-006 estaba habilitado)
+  IF v_doc_info IS NOT NULL THEN
+    v_doc_info := fin006_privado.registrar_documento_reservado(
+      v_pago_id, v_codigo, v_fecha_guardada, v_created_at, v_actor, v_doc_info
+    );
+  END IF;
 
   RETURN json_build_object(
     'pago_id',              v_pago_id,
@@ -1514,6 +1615,9 @@ BEGIN
       RAISE EXCEPTION 'Debe indicar un motivo de al menos 5 caracteres.' USING ERRCODE = '22023';
     END IF;
 
+    -- R5B: Orden canónico de bloqueos: lock global EXCLUSIVO ANTES de bloqueos de fila
+    PERFORM pg_advisory_xact_lock(hashtext('fin006_series_global'));
+
     SELECT sc.* INTO v_cfg FROM fin006_privado.series_config sc WHERE sc.id = v_cfg_id FOR UPDATE;
     IF NOT FOUND THEN
       RAISE EXCEPTION 'Configuración de serie no encontrada.' USING ERRCODE = '22023';
@@ -1538,6 +1642,14 @@ BEGIN
 
     UPDATE fin006_privado.series_config SET estado = v_estado WHERE id = v_cfg.id;
 
+    -- R5B: Impedir que una desactivación/archivo deje FIN-006 habilitado sin cobertura vigente
+    IF v_estado IN ('INACTIVA', 'ARCHIVADA') AND fin006_privado.habilitado() THEN
+      IF NOT fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()) THEN
+        RAISE EXCEPTION 'No se puede pasar la serie %-% a % mientras FIN-006 está habilitado sin cobertura vigente alternativa. Suspenda FIN-006 primero.',
+          v_cfg.serie, v_cfg.ejercicio, v_estado USING ERRCODE = '22023';
+      END IF;
+    END IF;
+
     INSERT INTO fin006_privado.eventos (entidad, registro, accion, detalle, evidencia, actor)
     VALUES (
       'SERIE_CONFIG', v_cfg.id, 'CAMBIAR_ESTADO',
@@ -1558,6 +1670,9 @@ BEGIN
     IF v_regla NOT IN ('FECHA_EMISION_SERVIDOR', 'FECHA_PAGO') THEN
       RAISE EXCEPTION 'Regla de ejercicio inválida: %.', v_regla USING ERRCODE = '22023';
     END IF;
+    -- R5B: Lock global EXCLUSIVO antes de evaluar cobertura y actualizar control
+    PERFORM pg_advisory_xact_lock(hashtext('fin006_series_global'));
+
     IF v_habilitar IS TRUE THEN
       IF NOT fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()) THEN
         RAISE EXCEPTION 'No se puede activar FIN-006 en fecha % (America/Lima): se requieren series ACTIVAS vigentes con cobertura completa (COMUN o SOCIO+INQUILINO+MIXTO) y política CONSERVAR_VINCULO.',

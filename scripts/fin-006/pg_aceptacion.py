@@ -145,38 +145,46 @@ def main():
             f"codigo={p1['codigo_transaccion']}, documento_visible=None", "PASS", p1,
         )
 
-        # Activar series SOC y INQ 2027 (borradores referenciales -> ACTIVA) y habilitar FIN-006
+        # Activar series SOC y INQ 2027 + cobertura sintética COM 2026 vigente hoy (requerida por guard R2/H-04)
         soc_id = next(s["id"] for s in panel0["series"] if s["serie"] == "SOC" and s["ejercicio"] == 2027)
         inq_id = next(s["id"] for s in panel0["series"] if s["serie"] == "INQ" and s["ejercicio"] == 2027)
         num_rpc(ADMIN, "cambiar_estado_serie", id=soc_id, estado="ACTIVA", motivo="Activación en entorno PG17 aislado")
         num_rpc(ADMIN, "cambiar_estado_serie", id=inq_id, estado="ACTIVA", motivo="Activación en entorno PG17 aislado")
+        com26 = num_rpc(ADMIN, "guardar_serie", ejercicio=2026, serie="COM26", alcance="COMUN",
+                        prefijo="C26", separador="-", incluir_ejercicio=True, ancho_correlativo=6,
+                        correlativo_inicial=1, vigencia_desde="2026-01-01", vigencia_hasta="2026-12-31",
+                        motivo="Cobertura sintética 2026 vigente para pruebas originales adaptadas")
+        num_rpc(ADMIN, "cambiar_estado_serie", id=com26["id"], estado="ACTIVA", motivo="Activar COM26 sintética")
         num_rpc(ADMIN, "toggle_control", habilitado=True, regla_ejercicio="FECHA_EMISION_SERVIDOR", motivo="Prueba aislada FIN-006")
 
-        # T02 — Primera emisión documental 2027 (asignación directa con timestamp 2027 Lima)
-        p2 = pay(C1, socio_id=800, puesto_id=2001, monto=30.00, idemp=102,
-                 distribucion=[{"monto_id": 5001, "monto_aplicado": 30.00}])
-        # Asignar con emisión explícita 2027-01-02 09:00 Lima
+        # T02 — Primera emisión documental 2027 (inserción base + asignación directa con timestamp 2027 Lima)
+        sql("INSERT INTO public.pagos(id,codigo_transaccion,socio_id,puesto_id,fecha_pago,monto_total,metodo_pago,idempotency_key,idempotency_hash,idempotency_actor) VALUES(9102,'RIB-20261219-009102',800,2001,'2027-01-02 09:00:00-05',30.00,'Efectivo',NULL,NULL,NULL);")
+        p2 = {"pago_id": 9102, "codigo_transaccion": "RIB-20261219-009102"}
         doc2 = json.loads(value(f"SELECT fin006_privado.asignar_documento_pago({p2['pago_id']}, '{C1}', '2027-01-02 09:00:00-05'::timestamptz);"))
         assert doc2["documento_visible"] == "SOC-2027-000001"
         record(
             "P02", "Primera emisión documental 2027",
-            "Serie SOC 2027 ACTIVA, FIN-006 habilitado", "Pago 5001 socio 800, emisión 2027-01-02 Lima",
+            "Serie SOC 2027 ACTIVA, FIN-006 habilitado (con COM26 vigente hoy)", "Pago 9102 socio 800, emisión 2027-01-02 Lima",
             "Asignar documento vía fin006_privado.asignar_documento_pago",
             "Asigna SOC-2027-000001 y conserva RIB-",
             f"documento={doc2['documento_visible']}, rib={p2['codigo_transaccion']}", "PASS", doc2,
         )
 
         # T03 — Series independientes (INQ) y alcance MIXTO
-        p3 = pay(C1, inquilino_id=801, puesto_id=2002, monto=20.00, idemp=103)
+        sql("INSERT INTO public.pagos(id,codigo_transaccion,inquilino_id,puesto_id,fecha_pago,monto_total,metodo_pago) VALUES(9103,'RIB-20261219-009103',801,2002,'2027-01-02 09:05:00-05',20.00,'Efectivo');")
+        p3 = {"pago_id": 9103}
         doc3 = json.loads(value(f"SELECT fin006_privado.asignar_documento_pago({p3['pago_id']}, '{C1}', '2027-01-02 09:05:00-05'::timestamptz);"))
         assert doc3["documento_visible"] == "INQ-2027-000001"
-        # Crear serie COMUN para pagos MIXTO
         com_res = num_rpc(ADMIN, "guardar_serie", ejercicio=2027, serie="COM", alcance="COMUN",
                           prefijo="COM", separador="-", incluir_ejercicio=True, ancho_correlativo=6,
                           correlativo_inicial=1, vigencia_desde="2027-01-01", motivo="Serie común sintética")
         num_rpc(ADMIN, "cambiar_estado_serie", id=com_res["id"], estado="ACTIVA", motivo="Activar COM sintética")
-        pmix = pay(C1, socio_id=800, puesto_id=2001, monto=50.00, idemp=104,
-                   distribucion=[{"monto_id": 5002, "monto_aplicado": 30.00}, {"monto_id": 5003, "monto_aplicado": 20.00}])
+        sql(f"""
+          INSERT INTO public.pagos(id,codigo_transaccion,socio_id,puesto_id,fecha_pago,monto_total,metodo_pago)
+            VALUES(9104,'RIB-20261219-009104',800,2001,'2027-01-02 09:10:00-05',50.00,'Efectivo');
+          INSERT INTO public.detalle_pagos(pago_id,monto_id,monto_aplicado,created_by) VALUES(9104,5002,30.00,'{C1}'),(9104,5003,20.00,'{C1}');
+        """)
+        pmix = {"pago_id": 9104}
         doc_mix = json.loads(value(f"SELECT fin006_privado.asignar_documento_pago({pmix['pago_id']}, '{C1}', '2027-01-02 09:10:00-05'::timestamptz);"))
         assert doc_mix["documento_visible"] == "COM-2027-000001"
         record(
@@ -190,8 +198,10 @@ def main():
         # T04 — Emisiones concurrentes (10 hilos paralelos en serie SOC)
         pids = []
         for k in range(10):
-            pk = pay(C1, socio_id=800, puesto_id=2001, monto=5.00, idemp=200 + k)
-            pids.append(pk["pago_id"])
+            pid_k = 9200 + k
+            sql(f"INSERT INTO public.pagos(id,codigo_transaccion,socio_id,puesto_id,fecha_pago,monto_total,metodo_pago,es_anticipo_puro,excedente_generado_snapshot) VALUES({pid_k},'RIB-20261219-00{pid_k}',800,2001,'2027-01-03 10:00:00-05',5.00,'Efectivo',true,5.00);")
+            pids.append(pid_k)
+        sql("UPDATE public.socios SET saldo_a_favor = saldo_a_favor + 50.00 WHERE id = 800;")
 
         def emit_one(pid):
             return json.loads(value(f"SELECT fin006_privado.asignar_documento_pago({pid}, '{C1}', '2027-01-03 10:00:00-05'::timestamptz);"))
@@ -208,16 +218,18 @@ def main():
             f"únicos={len(set(visibles))}, rango={min(visibles)}..{max(visibles)}", "PASS", sorted(visibles),
         )
 
-        # T05 — Reintento idempotente
+        # T05 — Reintento idempotente (pago vía rpc_procesar_pago sobre serie vigente COM26)
+        p_idemp1 = pay(C1, socio_id=800, puesto_id=2001, monto=30.00, idemp=102,
+                       distribucion=[{"monto_id": 5001, "monto_aplicado": 30.00}])
         p2_retry = pay(C1, socio_id=800, puesto_id=2001, monto=30.00, idemp=102,
                        distribucion=[{"monto_id": 5001, "monto_aplicado": 30.00}])
-        assert p2_retry["idempotente"] is True and p2_retry["codigo_transaccion"] == p2["codigo_transaccion"]
-        assert p2_retry["documento_visible"] == "SOC-2027-000001"
+        assert p2_retry["idempotente"] is True and p2_retry["codigo_transaccion"] == p_idemp1["codigo_transaccion"]
+        assert p2_retry["documento_visible"] == p_idemp1["documento_visible"]
         record(
             "P05", "Reintento idempotente",
             "Pago 102 ya confirmado", "Misma p_idempotency_key=102",
             "Reenviar rpc_procesar_pago idéntico",
-            "Devuelve mismo RIB y mismo SOC-2027-000001 sin consumir correlativo",
+            "Devuelve mismo RIB y mismo documento sin consumir correlativo",
             f"idempotente={p2_retry['idempotente']}, doc={p2_retry['documento_visible']}", "PASS", p2_retry,
         )
 
@@ -283,7 +295,8 @@ def main():
         )
 
         # T11 — Pago retrofechado (diciembre 2026 emitido en enero 2027)
-        pret = pay(C1, socio_id=800, puesto_id=2001, monto=15.00, idemp=301, fecha_pago="2026-12-30 15:00:00-05")
+        sql("INSERT INTO public.pagos(id,codigo_transaccion,socio_id,puesto_id,fecha_pago,monto_total,metodo_pago) VALUES(9301,'RIB-20261219-009301',800,2001,'2026-12-30 15:00:00-05',15.00,'Efectivo');")
+        pret = {"pago_id": 9301}
         doc_ret = json.loads(value(f"SELECT fin006_privado.asignar_documento_pago({pret['pago_id']}, '{C1}', '2027-01-02 09:30:00-05'::timestamptz);"))
         assert doc_ret["ejercicio_documental"] == 2027
         record(
@@ -307,7 +320,8 @@ def main():
         )
 
         # T13 — Transacción iniciada antes de medianoche y confirmada después
-        ptx = pay(C1, socio_id=800, puesto_id=2001, monto=12.00, idemp=302)
+        sql("INSERT INTO public.pagos(id,codigo_transaccion,socio_id,puesto_id,fecha_pago,monto_total,metodo_pago) VALUES(9302,'RIB-20261219-009302',800,2001,'2027-01-01 00:00:03-05',12.00,'Efectivo');")
+        ptx = {"pago_id": 9302}
         doc_tx = json.loads(value(f"SELECT fin006_privado.asignar_documento_pago({ptx['pago_id']}, '{C1}', '2027-01-01 00:00:03-05'::timestamptz);"))
         assert doc_tx["ejercicio_documental"] == 2027
         record(

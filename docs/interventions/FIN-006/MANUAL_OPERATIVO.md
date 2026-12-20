@@ -1,32 +1,19 @@
-# Manual Operativo — FIN-006 · Numeración Documental
+# Manual Operativo — FIN-006.R5 · Numeración Documental
 
-## 1. Acceso y Roles
+## 1. Instalación Pasiva vs. Activación Operativa
 
-- **Configuración (`/configuracion/numeracion`):** exclusiva de **Administrador** activo (`adminGuard` + validación en servidor `rpc_numeracion_documental`).
-- **Consulta de documento vinculado:** **Administrador** y **Caja** activos vía `rpc_numeracion_documental('consultar_pago')` y `rpc_buscar_recibos`.
-- **Asistente y usuarios inactivos:** sin acceso a configuración ni mutación.
+- **Instalación pasiva (`00113` con `habilitado = false`):** no activa emisión nueva ni altera `RIB-` 2026. Mantiene intactas **68/68 huellas** (`41/41` `public` + `27/27` privadas).
+- **Activación operativa (`habilitado = true`):** requiere autorización expresa, motivo (≥ 5 caracteres) y **cobertura vigente hoy en `America/Lima`** (`COMUN` o `SOCIO`+`INQUILINO`+`MIXTO`). El sistema **no** se activa automáticamente al llegar una fecha.
 
-## 2. Operaciones Disponibles en Configuración
+## 2. Configuración (`/configuracion/numeracion`, solo `Administrador` activo)
 
-1. **Consultar estado y métricas:** estado global (`DESHABILITADA` por defecto), fecha civil `America/Lima`, último correlativo `seq_codigo_transaccion` observado, regla de ejercicio vigente y ejercicios configurados.
-2. **Previsualizar formato sin consumir numeración:** la vista previa calcula localmente (y en servidor vía `vista_previa`) el identificador resultante y capacidad máxima (`10^ancho - 1`). **No consume correlativos.**
-3. **Crear nueva versión en `BORRADOR`:** todo cambio se guarda como nueva versión (`version + 1`) en estado `BORRADOR` con motivo obligatorio (≥ 5 caracteres).
-   - Si la serie **ya tiene emisiones**, el servidor bloquea cambios al formato base (prefijo/separador/incluir ejercicio), reducción del ancho o fijar `correlativo_inicial <= ultimo_correlativo`.
-4. **Activar / Inactivar series:** solo puede haber una serie `ACTIVA` por `(ejercicio, serie)` y por `(ejercicio, alcance)`.
-5. **Activación / Suspensión global:** exige motivo obligatorio (≥ 5 caracteres) y al menos una serie `ACTIVA` para habilitar.
+1. **Estados diferenciados:** el panel distingue **Instalada**, **Preparada** (series 2027 en `ACTIVA`), **Vigente hoy** (cobertura en la fecha civil actual de Lima) y **Habilitada efectiva**.
+2. **Vista previa sin consumo:** calcula el identificador y capacidad máxima sin consumir correlativos.
+3. **Validación preventiva (`H-01`):** rechaza prefijos duplicados en el mismo ejercicio, series sin año con prefijo coincidente entre ejercicios, formatos colisionantes por separador/sin separador y conflictos con documentos ya emitidos.
+4. **Política de rectificación (`H-03`):** únicamente **`CONSERVAR_VINCULO`** está operativa. La sustitución documental es capacidad futura no habilitada.
+5. **Protección de continuidad (`R5B`):** no es posible desactivar o archivar la última serie vigente mientras `FIN-006` esté habilitado; primero debe suspenderse `FIN-006`.
 
-## 3. Comportamiento en Caja y Gestión de Recibos
+## 3. Contingencias No Destructivas
 
-- **Con FIN-006 deshabilitado:** Caja y PDF A4/80 mm operan exactamente igual que en 2026 (`codigo_transaccion = RIB-YYYYMMDD-NNNNNN`).
-- **Con FIN-006 habilitado y serie vigente:**
-  - El cobro genera `RIB-` (referencia interna inmutable) y `documento_visible` (identificador principal en recibo).
-  - En PDF A4 y térmico 80 mm se imprime `documento_visible` arriba y `Ref. interna: RIB-...` debajo.
-  - En Gestión de Recibos se puede buscar tanto por `RIB-` como por `documento_visible`.
-  - **Anulaciones:** cambian el estado documental a `ANULADO` sin liberar ni reutilizar el correlativo.
-  - **Reimpresiones:** no consumen correlativos.
-  - **Rectificaciones/redistribuciones:** preservan el vínculo y cambian el estado a `RECTIFICADO`.
-
-## 4. Contingencia y Suspensión
-
-- **Suspender inmediatamente:** ejecutar `supabase/rollback/00113_rollback.sql`. Conserva íntegros los documentos emitidos, contadores y configuraciones, y devuelve Caja al modo `RIB-` 2026.
-- **Reactivar:** ejecutar `supabase/rollback/00113_reactivar.sql` únicamente con autorización expresa de Administración y Contabilidad.
+- **Suspender:** ejecutar `supabase/rollback/00113_rollback.sql` (toma lock global exclusivo, pone `habilitado = false`, conserva documentos, contadores y configuraciones, y devuelve Caja al modo `RIB-` 2026).
+- **Reactivar:** ejecutar `supabase/rollback/00113_reactivar.sql` (toma lock global exclusivo y exige cobertura vigente hoy en `America/Lima` con política `CONSERVAR_VINCULO`).

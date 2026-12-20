@@ -1,6 +1,7 @@
--- Reactiva FIN-006 únicamente con autorización expresa y cobertura de series ACTIVA y vigente en America/Lima.
+-- Reactiva FIN-006 bajo lock global exclusivo, únicamente con autorización expresa y cobertura vigente en America/Lima.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
+SELECT pg_advisory_xact_lock(hashtext('fin006_series_global'));
 DO $$
 BEGIN
   IF NOT fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()) THEN

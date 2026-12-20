@@ -1,6 +1,7 @@
--- Suspende exclusivamente FIN-006 y conserva íntegros documentos, contadores y configuraciones.
+-- Suspende exclusivamente FIN-006 bajo lock global exclusivo y conserva íntegros documentos, contadores y configuraciones.
 BEGIN;
 SET LOCAL lock_timeout = '5s';
+SELECT pg_advisory_xact_lock(hashtext('fin006_series_global'));
 WITH cambio AS (
   UPDATE fin006_privado.control
   SET habilitado = false, revision = revision + 1, updated_at = clock_timestamp()
