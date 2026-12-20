@@ -26,11 +26,39 @@ export interface AppVersionMetadata {
 }
 
 export const APP_VERSION_DATA: AppVersionMetadata = {
-  versionActual: '2.6.0',
+  versionActual: '2.6.1',
   fechaActualizacion: 'Diciembre 2026',
   ambiente: 'Producción',
   arquitectura: 'Angular 22 Standalone · Supabase PostgreSQL 17 · Tailwind CSS v4',
   historial: [
+    {
+      version: '2.6.1',
+      fecha: '20/12/2026',
+      titulo: 'Candidato UX-001.R1 (Pendiente de liberación): Revisión rápida de recibos históricos FIN-002A',
+      tipo: 'Parche',
+      resumenAdministrativo: [
+        'Revisión rápida mediante opciones comprensibles (Ingreso faltante, Conciliar con pago existente, Cubierto por saldo inicial o apertura) y verificaciones humanas contextuales que nunca se premarcan.',
+        'Generación automática de evidencia y motivo a partir de los datos reales del recibo y las verificaciones confirmadas manualmente.',
+        'Errores de validación y rechazos del servidor ahora se muestran claramente dentro del modal sin cerrar la ventana ni perder los datos ingresados.',
+        'Conciliación asistida con selección directa de candidatos ERP y opción secundaria colapsable para ingresar un ID manual cuando el pago está fuera de la ventana de búsqueda.',
+        'Continuidad operativa con Confirmar y siguiente pendiente conservando filtros de búsqueda e indicadores de avance por página.',
+        'Recuperación segura ante pérdida de conexión: bloqueo de reenvío ciego, verificación inequívoca del historial y opción Salir sin reenviar con marca local preventiva.',
+        'Los recibos físicos históricos continúan siendo un registro documental independiente: no generan automáticamente nuevos pagos ERP ni alteran saldos, caja diaria ni correlativo RIB.'
+      ],
+      detallesTecnicos: [
+        {
+          categoria: 'Frontend (Angular 22.3.0 · 100% sin cambios SQL)',
+          items: [
+            'Helper puro recibos-historicos-revision.helper.ts con validación estricta, generación determinística y atribución inequívoca en evaluarPersistenciaRevision().',
+            'Protección con tokens monotónicos contra respuestas asíncronas obsoletas en detalle, candidatos ERP y verificación posterior.',
+            'Accesibilidad del modal: foco inicial, focus trap (Tab/Shift+Tab), retorno de foco al invocador, Escape seguro y prevención de Ctrl+Enter repetido.',
+            'Sin cambios en supabase/, sin migración 00114 y sin modificaciones en FIN-004.1, FIN-005 ni FIN-006. H-06, DEBT-PAY-001 y DEBT-RIB-001 permanecen abiertos.'
+          ]
+        }
+      ],
+      commits: ['08eb3a3'],
+      migraciones: []
+    },
     {
       version: '2.6.0',
       fecha: '20/12/2026',

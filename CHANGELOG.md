@@ -5,6 +5,21 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ---
 
+## [2.6.1] - Candidato UX-001.R1 (Pendiente de liberación)
+
+> *Nota de versionado:* Candidato de optimización operativa frontend preparado en la rama `feat/ux-001-revision-rapida-recibos-historicos` sobre la línea base productiva `v2.6.0` (`33213a7`). **No publicado aún en producción.** Sin cambios SQL ni migración `00114`. Los recibos físicos históricos no generan automáticamente nuevos ingresos ERP ni alteran saldos, caja diaria ni correlativo `RIB-`. `H-06`, `DEBT-PAY-001` y `DEBT-RIB-001` permanecen abiertos.
+
+### Optimización Operativa de Recibos Físicos Históricos (`UX-001` / `UX-001.R1`)
+- **Revisión rápida mediante verificaciones:** Tarjetas comprensibles (*Ingreso faltante*, *Conciliar con pago existente*, *Cubierto por saldo inicial o apertura*) con verificaciones humanas contextuales iniciadas siempre en `false`.
+- **Evidencia y motivo automáticos:** Generación determinística en vista previa usando únicamente datos del recibo y verificaciones confirmadas manualmente; sustento detallado obligatorio (`>= 10` car.) en apertura y transferencia sin referencia.
+- **Errores visibles dentro del modal:** Banner inline (`role="alert"`), conservación de datos ingresados, resaltado de campos inválidos (`aria-invalid` / `aria-describedby`) y foco automático en el primer campo inválido.
+- **Conciliación asistida:** Selección directa de candidatos ERP sin copiar IDs + sección secundaria colapsable para ingreso manual de ID ERP cuando el pago está fuera de la ventana de `±7` días.
+- **Continuidad operativa:** Indicadores de avance por página, etiquetas comprensibles, conservación de filtros y *Confirmar y siguiente pendiente*.
+- **Recuperación segura ante respuestas inciertas:** Atribución inequívoca por versión exacta (`+1`), estado, referencia ERP, evidencia y evento de historial; bloqueo de reenvío ciego; botón *Salir sin reenviar* con marca local preventiva sin PII; protección contra respuestas asíncronas obsoletas.
+- **Accesibilidad del modal:** Foco inicial, *focus trap* (`Tab`/`Shift+Tab`), retorno de foco al control invocador, `Escape` seguro y prevención de `Ctrl+Enter` repetido.
+
+---
+
 ## [2.6.0] - Candidato REL-001 (Pendiente de liberación)
 
 > *Nota de versionado:* Candidato de consolidación técnica preparado en la rama `codex/rel-001-consolidacion-v2.6.0` sobre la línea base productiva `3f6971d`. **No publicado aún en producción.** Los módulos `FIN-004.1` (INSTALADO, 7 triggers deshabilitados), `FIN-005` (escrituras suspendidas) y `FIN-006` (deshabilitado por defecto) permanecen en modo pasivo; la operación vigente continúa en numeración legada `RIB-`.
