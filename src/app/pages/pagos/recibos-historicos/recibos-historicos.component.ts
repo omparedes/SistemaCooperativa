@@ -27,13 +27,19 @@ import {
   esErrorDeRedOCierreIncertidumbre,
   EstadoEnvioRevision,
   evaluarPersistenciaRevision,
+  ExpectativaRevision,
   generarEvidenciaYMotivoRevision,
+  guardarMarcaInciertaLocal,
+  leerMarcaInciertaLocal,
+  limpiarMarcaInciertaLocal,
+  MarcaInciertaLocal,
   obtenerBadgeClaseEstado,
   obtenerConfigOpcionRevision,
   obtenerEtiquetaEstado,
   obtenerOpcionInicialDesdeCabecera,
   obtenerOpcionesRevision,
   obtenerVerificacionesRequeridas,
+  OrigenConfirmacionRevision,
   requiereSustentoDetallado,
   ResultadoRevisionOpcion,
   SnapshotRevisionPrevia,
@@ -886,7 +892,8 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
       @if (detalleActual(); as det) {
         <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-contain"
              (keydown)="onModalKeydown($event)">
-          <div class="max-h-[92vh] w-full max-w-4xl space-y-4 overflow-y-auto overscroll-contain rounded-2xl bg-white p-5 shadow-xl dark:bg-gray-dark"
+          <div id="modal-rh-contenedor" tabindex="-1"
+               class="max-h-[92vh] w-full max-w-4xl space-y-4 overflow-y-auto overscroll-contain rounded-2xl bg-white p-5 shadow-xl outline-none dark:bg-gray-dark"
                role="dialog" aria-modal="true" aria-labelledby="modal-rh-titulo">
             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-3 dark:border-gray-700">
               <div>
@@ -915,7 +922,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                   Imprimir Copia
                 </button>
                 <button type="button" (click)="cerrarModalDetalle()"
-                        [disabled]="revEnvioBloqueado()"
+                        [disabled]="revEstadoEnvio() === 'procesando' || guardando()"
                         class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs disabled:opacity-50 dark:border-gray-600 dark:text-gray-200">
                   Cerrar
                 </button>
@@ -948,13 +955,37 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
               <div role="alert" aria-live="assertive"
                    class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400 bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-100">
                 <div>
-                  <div class="font-bold">Resultado incierto por problema de conexión</div>
+                  <div class="font-bold">Resultado incierto — el reenvío está bloqueado</div>
                   <div>{{ revMensajeEstado() }}</div>
                 </div>
-                <button type="button" (click)="verificarEstadoPersistidoRevision()"
-                        [disabled]="verificandoPersistencia()"
-                        class="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50">
-                  {{ verificandoPersistencia() ? 'Verificando…' : 'Verificar estado persistido' }}
+                <div class="flex flex-wrap gap-2">
+                  <button type="button" (click)="verificarEstadoPersistidoRevision()"
+                          [disabled]="verificandoPersistencia()"
+                          class="rounded-lg bg-amber-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50">
+                    {{ verificandoPersistencia() ? 'Verificando…' : 'Verificar resultado nuevamente' }}
+                  </button>
+                  <button id="btn-rh-salir-incierto" type="button" (click)="salirConResultadoIncierto()"
+                          [disabled]="verificandoPersistencia()"
+                          class="rounded-lg border border-amber-800 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 dark:bg-gray-800 dark:text-amber-100">
+                    Salir sin reenviar
+                  </button>
+                </div>
+              </div>
+            }
+            @if (revMarcaInciertaPendiente(); as marca) {
+              <div role="alert" aria-live="assertive"
+                   class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-400 bg-orange-50 px-4 py-3 text-xs text-orange-900 dark:border-orange-700 dark:bg-orange-900/40 dark:text-orange-100">
+                <div>
+                  <div class="font-bold">Atención: operación previa con resultado incierto en este recibo</div>
+                  <div>
+                    Se salió previamente sin confirmar desde v{{ marca.versionPrevia }}. Revise el estado actual
+                    (<strong>{{ etiquetaEstado(det.cabecera) }}</strong>, v{{ det.cabecera.version_actual }}) y el historial de versiones
+                    antes de habilitar nuevas operaciones.
+                  </div>
+                </div>
+                <button type="button" (click)="confirmarLecturaEstadoIncierto()"
+                        class="rounded-lg bg-orange-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-orange-800">
+                  He verificado el estado actual en historial
                 </button>
               </div>
             }
@@ -1138,7 +1169,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                       </span>
                       @if (revPagoErpId()) {
                         <span class="flex items-center gap-1.5 rounded-full bg-blue-100 px-2 py-0.5 font-semibold text-blue-800 dark:bg-blue-900/40 dark:text-blue-200">
-                          Seleccionado: Pago #{{ revPagoErpId() }}
+                          {{ revCandidatoSeleccionado() ? 'Candidato: #' + revPagoErpId() + ' · ' + revCandidatoSeleccionado()!.codigo_transaccion : 'ID manual: Pago #' + revPagoErpId() + ' (validado por servidor)' }}
                           <button type="button" (click)="quitarCandidatoRevision()" [disabled]="revEnvioBloqueado()"
                                   class="ml-1 underline hover:text-blue-950">Quitar</button>
                         </span>
@@ -1174,12 +1205,38 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                       </div>
                     } @else if (revBusquedaErpEjecutada()) {
                       <p class="text-gray-500 dark:text-gray-400">
-                        No se encontraron pagos digitales ERP equivalentes con los criterios actuales.
+                        No se encontraron pagos digitales ERP equivalentes en la ventana de ±7 días.
                       </p>
                     } @else {
                       <p class="text-gray-500 dark:text-gray-400">
                         Pulse <strong>Buscar candidatos ERP elegibles</strong> para seleccionar un pago directamente sin copiar IDs.
                       </p>
+                    }
+                    <!-- R1-C1: Opción secundaria colapsable para ID ERP manual (fuera de ventana ±7 días) -->
+                    @if (revOpcion() === 'CONCILIAR_ERP') {
+                      <div class="border-t border-gray-200 pt-2 dark:border-gray-700">
+                        <button type="button" (click)="revMostrarIdManual.set(!revMostrarIdManual())"
+                                [disabled]="revEnvioBloqueado()"
+                                class="text-[11px] font-semibold text-blue-700 underline hover:text-blue-900 dark:text-blue-300">
+                          {{ revMostrarIdManual() ? 'Ocultar ingreso manual de ID ERP' : 'Conciliación avanzada: ingresar ID de pago ERP manualmente' }}
+                        </button>
+                        @if (revMostrarIdManual()) {
+                          <div class="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-blue-200 bg-blue-50/50 p-2 dark:border-blue-800 dark:bg-blue-900/20">
+                            <label for="rev-pago-erp-manual" class="text-[11px] font-medium text-gray-700 dark:text-gray-200">
+                              ID Pago ERP (entero):
+                            </label>
+                            <input id="rev-pago-erp-manual" type="number" min="1" step="1"
+                                   placeholder="Ej. 9001"
+                                   [disabled]="revEnvioBloqueado()"
+                                   [value]="revPagoErpManualInput()"
+                                   (input)="actualizarPagoErpManual(asValue($event))"
+                                   class="h-7 w-36 rounded border border-gray-300 bg-white px-2 font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"/>
+                            <span class="text-[10px] text-gray-500 dark:text-gray-400">
+                              Use solo si el pago legítimo está fuera de ±7 días. El servidor validará vigencia, pagador y monto exacto.
+                            </span>
+                          </div>
+                        }
+                      </div>
                     }
                     @if (revErroresCampos()['rev-candidatos-erp']) {
                       <p class="font-semibold text-red-600 dark:text-red-400">{{ revErroresCampos()['rev-candidatos-erp'] }}</p>
@@ -1379,6 +1436,8 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly revOpcion = signal<ResultadoRevisionOpcion>('INGRESO_FALTANTE');
   readonly revEstado = signal<EstadoReciboHistorico>('RECONOCIDO_FALTANTE');
   readonly revPagoErpId = signal<number | null>(null);
+  readonly revPagoErpManualInput = signal('');
+  readonly revMostrarIdManual = signal(false);
   readonly revCandidatoSeleccionado = signal<CandidatoErpItem | null>(null);
   readonly revSaldoInicial = signal(false);
   readonly revEvidencia = signal('');
@@ -1389,20 +1448,26 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly revBuscandoCandidatos = signal(false);
   readonly revBusquedaErpEjecutada = signal(false);
   readonly revEstadoEnvio = signal<EstadoEnvioRevision>('inactivo');
+  readonly revOrigenConfirmacion = signal<OrigenConfirmacionRevision>(null);
   readonly revMensajeEstado = signal<string | null>(null);
   readonly revErroresCampos = signal<Record<string, string>>({});
   readonly modalError = signal<string | null>(null);
   readonly modalMensajeOk = signal<string | null>(null);
   readonly verificandoPersistencia = signal(false);
+  readonly revMarcaInciertaPendiente = signal<MarcaInciertaLocal | null>(null);
   private revSnapshotPrevio: SnapshotRevisionPrevia | null = null;
-  private revPayloadEsperado: {
-    nuevoEstado: EstadoReciboHistorico;
-    pagoErpVinculadoId: number | null;
-    saldoInicialCubierto: boolean;
-  } | null = null;
+  private revPayloadEsperado: ExpectativaRevision | null = null;
+  private detalleSeq = 0;
+  private candidatosSeq = 0;
+  private persistenciaSeq = 0;
+  private elementoInvocadorModal: HTMLElement | null = null;
 
   readonly revEnvioBloqueado = computed(
-    () => this.revEstadoEnvio() === 'procesando' || this.revEstadoEnvio() === 'incierto' || this.guardando(),
+    () =>
+      this.revEstadoEnvio() === 'procesando' ||
+      this.revEstadoEnvio() === 'incierto' ||
+      this.revMarcaInciertaPendiente() !== null ||
+      this.guardando(),
   );
 
   readonly opcionesRevisionDisponibles = computed(() =>
@@ -1711,6 +1776,14 @@ export class RecibosHistoricosComponent implements OnInit {
   }
 
   async abrirDetalle(id: number, preservarMensajeOk = false): Promise<void> {
+    const seq = ++this.detalleSeq;
+    this.candidatosSeq++;
+    this.persistenciaSeq++;
+    const estabaAbierto = this.detalleActual() !== null;
+    if (!estabaAbierto && typeof document !== 'undefined') {
+      this.elementoInvocadorModal = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
+
     this.errorGlobal.set(null);
     this.modalError.set(null);
     if (!preservarMensajeOk) {
@@ -1718,17 +1791,23 @@ export class RecibosHistoricosComponent implements OnInit {
     }
     this.modoEdicionDetalle.set(false);
     this.revCandidatos.set([]);
+    this.revBuscandoCandidatos.set(false);
     this.revBusquedaErpEjecutada.set(false);
     this.revCandidatoSeleccionado.set(null);
+    this.revPagoErpManualInput.set('');
+    this.revMostrarIdManual.set(false);
     this.revVerificaciones.set(crearVerificacionesVacias());
     this.revObservacionesAdicionales.set('');
     this.revErroresCampos.set({});
     this.revEstadoEnvio.set('inactivo');
+    this.revOrigenConfirmacion.set(null);
     this.revMensajeEstado.set(null);
+    this.revMarcaInciertaPendiente.set(leerMarcaInciertaLocal(id));
     this.revSnapshotPrevio = null;
     this.revPayloadEsperado = null;
     try {
       const d = await this.svc.obtenerDetalle(id);
+      if (seq !== this.detalleSeq) return;
       this.detalleActual.set(d);
       const opcionInicial = obtenerOpcionInicialDesdeCabecera(d.cabecera);
       this.aplicarOpcionInterna(opcionInicial);
@@ -1738,7 +1817,11 @@ export class RecibosHistoricosComponent implements OnInit {
       this.revSaldoInicial.set(
         d.cabecera.regularizacion_tarjetas ? false : Boolean(d.cabecera.saldo_inicial_cubierto),
       );
+      if (!estabaAbierto) {
+        this.enfocarElemento('modal-rh-contenedor');
+      }
     } catch (e) {
+      if (seq !== this.detalleSeq) return;
       const msg = e instanceof Error ? e.message : 'Error abriendo detalle.';
       if (this.detalleActual()) {
         this.modalError.set(msg);
@@ -1749,22 +1832,97 @@ export class RecibosHistoricosComponent implements OnInit {
   }
 
   cerrarModalDetalle(): void {
-    if (this.revEnvioBloqueado()) return;
+    if (this.revEstadoEnvio() === 'procesando' || this.guardando()) return;
+    if (this.revEstadoEnvio() === 'incierto') {
+      this.enfocarElemento('btn-rh-salir-incierto');
+      return;
+    }
+    this.limpiarYRestaurarCierreModal();
+  }
+
+  salirConResultadoIncierto(): void {
+    const det = this.detalleActual();
+    if (det && this.revSnapshotPrevio) {
+      guardarMarcaInciertaLocal(det.cabecera.id, {
+        versionPrevia: this.revSnapshotPrevio.versionActual,
+        updatedAtPrevio: this.revSnapshotPrevio.updatedAt,
+        registradoAt: new Date().toISOString(),
+      });
+      this.errorGlobal.set(
+        `Advertencia: salió del recibo ${det.cabecera.serie_fisica}-${det.cabecera.numero_fisico} con resultado incierto. La operación podría haber sido registrada; consulte su estado e historial al reabrir antes de volver a enviar.`,
+      );
+    }
+    this.limpiarYRestaurarCierreModal();
+  }
+
+  confirmarLecturaEstadoIncierto(): void {
+    const det = this.detalleActual();
+    if (det) {
+      limpiarMarcaInciertaLocal(det.cabecera.id);
+    }
+    this.revMarcaInciertaPendiente.set(null);
+    this.modalError.set(null);
+  }
+
+  private limpiarYRestaurarCierreModal(): void {
+    this.detalleSeq++;
+    this.candidatosSeq++;
+    this.persistenciaSeq++;
     this.detalleActual.set(null);
     this.modalError.set(null);
     this.modalMensajeOk.set(null);
     this.revErroresCampos.set({});
     this.revEstadoEnvio.set('inactivo');
+    this.revOrigenConfirmacion.set(null);
+    this.revMarcaInciertaPendiente.set(null);
+    this.revCandidatoSeleccionado.set(null);
+    this.revPagoErpId.set(null);
+    this.revPagoErpManualInput.set('');
+    this.revMostrarIdManual.set(false);
+    const inv = this.elementoInvocadorModal;
+    this.elementoInvocadorModal = null;
+    if (inv && typeof inv.focus === 'function') {
+      setTimeout(() => inv.focus(), 0);
+    }
   }
 
   onModalKeydown(ev: KeyboardEvent): void {
     if (ev.key === 'Escape') {
       ev.preventDefault();
+      if (this.revEstadoEnvio() === 'procesando' || this.guardando()) return;
+      if (this.revEstadoEnvio() === 'incierto') {
+        this.enfocarElemento('btn-rh-salir-incierto');
+        return;
+      }
       this.cerrarModalDetalle();
+      return;
+    }
+    if (ev.key === 'Tab' && typeof document !== 'undefined') {
+      const cont = document.getElementById('modal-rh-contenedor');
+      if (cont) {
+        const focusables = Array.from(
+          cont.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter(el => el.offsetParent !== null || el === document.activeElement);
+        if (focusables.length > 0) {
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = document.activeElement;
+          if (ev.shiftKey && (active === first || active === cont)) {
+            ev.preventDefault();
+            last.focus();
+          } else if (!ev.shiftKey && active === last) {
+            ev.preventDefault();
+            first.focus();
+          }
+        }
+      }
       return;
     }
     if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter' && this.auth.esAdmin() && !this.modoEdicionDetalle()) {
       ev.preventDefault();
+      if (this.revEnvioBloqueado()) return;
       void this.aplicarRevision(false);
     }
   }
@@ -1784,7 +1942,9 @@ export class RecibosHistoricosComponent implements OnInit {
     this.revSaldoInicial.set(cfg.saldoInicialCubierto);
     if (opcion !== 'CONCILIAR_ERP') {
       this.revPagoErpId.set(null);
+      this.revPagoErpManualInput.set('');
       this.revCandidatoSeleccionado.set(null);
+      this.revMostrarIdManual.set(false);
     }
   }
 
@@ -1877,6 +2037,8 @@ export class RecibosHistoricosComponent implements OnInit {
   }
 
   async buscarCandidatosRevision(cab: ReciboHistoricoResumen): Promise<void> {
+    const seq = ++this.candidatosSeq;
+    const reciboId = cab.id;
     this.modalError.set(null);
     this.revBuscandoCandidatos.set(true);
     try {
@@ -1890,12 +2052,16 @@ export class RecibosHistoricosComponent implements OnInit {
         monto_total: cab.total_general,
         referencia_bancaria: null,
       });
+      if (seq !== this.candidatosSeq || this.detalleActual()?.cabecera.id !== reciboId) return;
       this.revCandidatos.set(res.candidatos_erp);
       this.revBusquedaErpEjecutada.set(true);
     } catch (e) {
+      if (seq !== this.candidatosSeq || this.detalleActual()?.cabecera.id !== reciboId) return;
       this.modalError.set(e instanceof Error ? e.message : 'Error buscando candidatos ERP.');
     } finally {
-      this.revBuscandoCandidatos.set(false);
+      if (seq === this.candidatosSeq) {
+        this.revBuscandoCandidatos.set(false);
+      }
     }
   }
 
@@ -1904,6 +2070,7 @@ export class RecibosHistoricosComponent implements OnInit {
     this.aplicarOpcionInterna('CONCILIAR_ERP');
     this.revCandidatoSeleccionado.set(c);
     this.revPagoErpId.set(c.pago_id);
+    this.revPagoErpManualInput.set('');
     this.revErroresCampos.update(err => {
       const copy = { ...err };
       delete copy['rev-candidatos-erp'];
@@ -1912,15 +2079,41 @@ export class RecibosHistoricosComponent implements OnInit {
     this.modalError.set(null);
   }
 
+  actualizarPagoErpManual(valorRaw: string): void {
+    if (this.revEnvioBloqueado()) return;
+    this.revPagoErpManualInput.set(valorRaw);
+    const trimmed = valorRaw.trim();
+    if (!trimmed) {
+      this.revCandidatoSeleccionado.set(null);
+      this.revPagoErpId.set(null);
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (Number.isInteger(parsed) && parsed > 0) {
+      this.revCandidatoSeleccionado.set(null);
+      this.revPagoErpId.set(parsed);
+      this.revErroresCampos.update(err => {
+        const copy = { ...err };
+        delete copy['rev-candidatos-erp'];
+        return copy;
+      });
+      this.modalError.set(null);
+    } else {
+      this.revCandidatoSeleccionado.set(null);
+      this.revPagoErpId.set(null);
+    }
+  }
+
   quitarCandidatoRevision(): void {
     if (this.revEnvioBloqueado()) return;
     this.revCandidatoSeleccionado.set(null);
     this.revPagoErpId.set(null);
+    this.revPagoErpManualInput.set('');
   }
 
   async aplicarRevision(continuarSiguiente = false): Promise<void> {
     const det = this.detalleActual();
-    if (!det || this.revEstadoEnvio() === 'procesando' || this.revEstadoEnvio() === 'incierto') return;
+    if (!det || this.revEnvioBloqueado()) return;
 
     this.modalError.set(null);
     this.modalMensajeOk.set(null);
@@ -1953,12 +2146,15 @@ export class RecibosHistoricosComponent implements OnInit {
     const pagoErpVinculadoId = this.revOpcion() === 'CONCILIAR_ERP' ? this.revPagoErpId() : null;
     const saldoInicialCubierto = cfg.saldoInicialCubierto;
     const esReg = Boolean(det.cabecera.regularizacion_tarjetas);
+    const evidenciaPayload = esReg ? null : (generado.evidencia || null);
+    const reciboIdActual = det.cabecera.id;
+    const seqDetalleAlEnviar = this.detalleSeq;
 
     this.revErroresCampos.set({});
     this.revEvidencia.set(generado.evidencia ?? '');
     this.revMotivo.set(generado.motivo);
     this.revSnapshotPrevio = {
-      reciboId: det.cabecera.id,
+      reciboId: reciboIdActual,
       versionActual: det.cabecera.version_actual,
       updatedAt: det.cabecera.updated_at,
       estado: det.cabecera.estado,
@@ -1966,48 +2162,60 @@ export class RecibosHistoricosComponent implements OnInit {
       saldoInicialCubierto: Boolean(det.cabecera.saldo_inicial_cubierto),
     };
     this.revPayloadEsperado = {
+      reciboId: reciboIdActual,
       nuevoEstado: cfg.estadoTecnico,
       pagoErpVinculadoId,
       saldoInicialCubierto,
+      motivo: generado.motivo,
+      evidencia: evidenciaPayload,
+      actorNombre: this.auth.perfil()?.nombres ?? null,
     };
 
     this.revEstadoEnvio.set('procesando');
+    this.revOrigenConfirmacion.set(null);
     try {
       const res = await this.svc.revisarEstado({
-        recibo_id: det.cabecera.id,
+        recibo_id: reciboIdActual,
         nuevo_estado: cfg.estadoTecnico,
         motivo: generado.motivo,
         pago_erp_vinculado_id: pagoErpVinculadoId,
         saldo_inicial_cubierto: saldoInicialCubierto,
-        evidencia_conciliacion: esReg ? null : (generado.evidencia || null),
+        evidencia_conciliacion: evidenciaPayload,
         expected_updated_at: det.cabecera.updated_at,
       });
+      if (seqDetalleAlEnviar !== this.detalleSeq) return;
 
+      limpiarMarcaInciertaLocal(reciboIdActual);
       this.revEstadoEnvio.set('confirmado');
-      const okMsg = `Revisión confirmada: ${det.cabecera.serie_fisica}-${det.cabecera.numero_fisico} → ${obtenerEtiquetaEstado(res.estado, { saldoInicialCubierto, pagoErpVinculadoId })} (v${res.version_actual}).`;
+      this.revOrigenConfirmacion.set('rpc_directo');
+      const okMsg = `Revisión confirmada por servidor (RPC directo): ${det.cabecera.serie_fisica}-${det.cabecera.numero_fisico} → ${obtenerEtiquetaEstado(res.estado, { saldoInicialCubierto, pagoErpVinculadoId })} (v${res.version_actual}).`;
       this.mensajeOk.set(okMsg);
       this.modalMensajeOk.set(okMsg);
 
       await this.buscarRecibos(false);
+      if (seqDetalleAlEnviar !== this.detalleSeq) return;
+
       if (continuarSiguiente) {
-        const siguienteId = buscarSiguientePendienteId(this.listaRecibos(), det.cabecera.id);
+        const siguienteId = buscarSiguientePendienteId(this.listaRecibos(), reciboIdActual);
         if (siguienteId !== null) {
           await this.abrirDetalle(siguienteId, true);
           this.modalMensajeOk.set(`${okMsg} Continuando con el siguiente recibo pendiente.`);
           return;
         }
-        await this.abrirDetalle(det.cabecera.id, true);
+        await this.abrirDetalle(reciboIdActual, true);
         this.modalMensajeOk.set(`${okMsg} No quedan más recibos pendientes en esta página.`);
         return;
       }
-      await this.abrirDetalle(det.cabecera.id, true);
+      await this.abrirDetalle(reciboIdActual, true);
       this.revEstadoEnvio.set('confirmado');
+      this.revOrigenConfirmacion.set('rpc_directo');
     } catch (e) {
+      if (seqDetalleAlEnviar !== this.detalleSeq) return;
       const msg = e instanceof Error ? e.message : 'Error aplicando revisión.';
       if (esErrorDeRedOCierreIncertidumbre(msg)) {
         this.revEstadoEnvio.set('incierto');
         this.revMensajeEstado.set(
-          'Se perdió la respuesta del servidor. Verifique el estado persistido antes de reenviar para evitar duplicados o conflictos.',
+          'Se perdió la respuesta del servidor. Verifique el resultado nuevamente o salga sin reenviar (la operación podría haberse registrado).',
         );
         this.modalError.set(null);
       } else {
@@ -2023,41 +2231,60 @@ export class RecibosHistoricosComponent implements OnInit {
     const esperado = this.revPayloadEsperado;
     if (!det || !previo || !esperado || this.verificandoPersistencia()) return;
 
+    const seq = ++this.persistenciaSeq;
+    const reciboId = previo.reciboId;
     this.verificandoPersistencia.set(true);
     this.modalError.set(null);
     try {
-      const actual = await this.svc.obtenerDetalle(previo.reciboId);
-      const resultado = evaluarPersistenciaRevision(previo, actual.cabecera, esperado);
+      const actual = await this.svc.obtenerDetalle(reciboId);
+      if (seq !== this.persistenciaSeq || this.detalleActual()?.cabecera.id !== reciboId) return;
+
+      const resultado = evaluarPersistenciaRevision(previo, actual, esperado);
       this.detalleActual.set(actual);
-      if (resultado === 'confirmado') {
+      if (resultado === 'confirmado_verificado') {
+        limpiarMarcaInciertaLocal(reciboId);
         this.revEstadoEnvio.set('confirmado');
+        this.revOrigenConfirmacion.set('verificacion_posterior');
         this.revMensajeEstado.set(null);
-        const okMsg = `Verificación completada: el cambio SÍ se guardó en el servidor (${actual.cabecera.serie_fisica}-${actual.cabecera.numero_fisico}, v${actual.cabecera.version_actual}).`;
+        const okMsg = `Confirmación por verificación posterior: cambio atribuido inequívocamente (${actual.cabecera.serie_fisica}-${actual.cabecera.numero_fisico}, v${actual.cabecera.version_actual}).`;
         this.modalMensajeOk.set(okMsg);
         this.mensajeOk.set(okMsg);
         await this.buscarRecibos(false);
       } else if (resultado === 'conflicto_concurrente') {
+        limpiarMarcaInciertaLocal(reciboId);
         this.revEstadoEnvio.set('rechazado');
+        this.revOrigenConfirmacion.set(null);
         this.revMensajeEstado.set(null);
         this.modalError.set(
-          `El recibo fue modificado a v${actual.cabecera.version_actual} con un estado distinto (${obtenerEtiquetaEstado(actual.cabecera.estado, { saldoInicialCubierto: actual.cabecera.saldo_inicial_cubierto, pagoErpVinculadoId: actual.cabecera.pago_erp_vinculado_id })}). Revise los datos actualizados antes de volver a enviar.`,
+          `Conflicto detectado: el recibo cambió a v${actual.cabecera.version_actual} (${obtenerEtiquetaEstado(actual.cabecera.estado, { saldoInicialCubierto: actual.cabecera.saldo_inicial_cubierto, pagoErpVinculadoId: actual.cabecera.pago_erp_vinculado_id })}) con datos o historial distintos a los enviados. Revise el historial antes de continuar.`,
         );
         await this.buscarRecibos(false);
+      } else if (resultado === 'incierto_no_atribuible') {
+        this.revEstadoEnvio.set('incierto');
+        this.revOrigenConfirmacion.set(null);
+        this.revMensajeEstado.set(
+          'No es posible atribuir inequívocamente el estado actual a su solicitud. El reenvío permanece bloqueado; verifique nuevamente o salga sin reenviar.',
+        );
       } else {
+        limpiarMarcaInciertaLocal(reciboId);
         this.revEstadoEnvio.set('inactivo');
+        this.revOrigenConfirmacion.set(null);
         this.revMensajeEstado.set(null);
         this.modalError.set(
           'Verificación completada: el cambio NO se registró en el servidor. Sus datos se conservaron; puede intentar confirmar nuevamente.',
         );
       }
     } catch (e) {
+      if (seq !== this.persistenciaSeq) return;
       this.modalError.set(
         e instanceof Error
           ? `No se pudo verificar el estado persistido: ${e.message}`
           : 'No se pudo verificar el estado persistido.',
       );
     } finally {
-      this.verificandoPersistencia.set(false);
+      if (seq === this.persistenciaSeq) {
+        this.verificandoPersistencia.set(false);
+      }
     }
   }
 

@@ -6,6 +6,9 @@ import {
   crearVerificacionesVacias,
   evaluarPersistenciaRevision,
   generarEvidenciaYMotivoRevision,
+  guardarMarcaInciertaLocal,
+  leerMarcaInciertaLocal,
+  limpiarMarcaInciertaLocal,
   obtenerEtiquetaEstado,
   validarRevisionFrontend,
 } from './recibos-historicos-revision.helper';
@@ -83,8 +86,8 @@ function crearDetalleSintetico(cabOverrides: Partial<ReciboHistoricoResumen> = {
   const cab = {
     ...crearCabeceraSintetica(cabOverrides),
     fuente_documento: 'Talonario físico',
-    observacion: null,
-    evidencia_conciliacion: null,
+    observacion: null as string | null,
+    evidencia_conciliacion: null as string | null,
   };
   const versiones: Array<{
     id: number;
@@ -245,7 +248,7 @@ describe('UX-001 Helper puro de revisión rápida', () => {
     expect(resAp.primerCampoInvalido).toBe('rev-observaciones');
   });
 
-  it('evaluarPersistenciaRevision distingue confirmado, conflicto_concurrente y no_persistido', () => {
+  it('evaluarPersistenciaRevision exige identidad, incremento exacto +1, motivo, evidencia y evento de historial', () => {
     const previo = {
       reciboId: 30260,
       versionActual: 1,
@@ -255,22 +258,98 @@ describe('UX-001 Helper puro de revisión rápida', () => {
       saldoInicialCubierto: false,
     };
     const esperado = {
+      reciboId: 30260,
       nuevoEstado: 'RECONOCIDO_FALTANTE' as const,
       pagoErpVinculadoId: null,
       saldoInicialCubierto: false,
+      motivo: 'Revisión SOC-30260 verificada',
+      evidencia: 'Recibo SOC-30260 evidencia exacta',
+      actorNombre: 'ADMIN SINTETICO',
     };
-    expect(evaluarPersistenciaRevision(previo, crearCabeceraSintetica(), esperado)).toBe('no_persistido');
+    const eventoOk = {
+      version_numero: 2,
+      tipo_evento: 'REVISION_ESTADO',
+      estado_nuevo: 'RECONOCIDO_FALTANTE',
+      motivo: 'Revisión SOC-30260 verificada',
+      actor_nombre: 'ADMIN SINTETICO',
+    };
+
+    // Sin cambios => no_persistido
+    expect(
+      evaluarPersistenciaRevision(previo, { cabecera: crearCabeceraSintetica(), versiones: [] }, esperado),
+    ).toBe('no_persistido');
+
+    // Coincidencia exacta +1, evidencia, motivo, actor e historial => confirmado_verificado
     expect(
       evaluarPersistenciaRevision(
         previo,
-        crearCabeceraSintetica({ version_actual: 2, updated_at: '2026-10-10T15:05:00Z', estado: 'RECONOCIDO_FALTANTE' }),
+        {
+          cabecera: {
+            ...crearCabeceraSintetica({ version_actual: 2, updated_at: '2026-10-10T15:05:00Z', estado: 'RECONOCIDO_FALTANTE' }),
+            evidencia_conciliacion: 'Recibo SOC-30260 evidencia exacta',
+          },
+          versiones: [eventoOk],
+        },
         esperado,
       ),
-    ).toBe('confirmado');
+    ).toBe('confirmado_verificado');
+
+    // Salto v1 -> v3 => conflicto_concurrente (NUNCA confirmado)
     expect(
       evaluarPersistenciaRevision(
         previo,
-        crearCabeceraSintetica({ version_actual: 2, updated_at: '2026-10-10T15:05:00Z', estado: 'OBSERVADO' }),
+        {
+          cabecera: {
+            ...crearCabeceraSintetica({ version_actual: 3, updated_at: '2026-10-10T15:10:00Z', estado: 'RECONOCIDO_FALTANTE' }),
+            evidencia_conciliacion: 'Recibo SOC-30260 evidencia exacta',
+          },
+          versiones: [{ ...eventoOk, version_numero: 3 }],
+        },
+        esperado,
+      ),
+    ).toBe('conflicto_concurrente');
+
+    // Mismo estado y v2 pero distinto motivo/actor => conflicto_concurrente
+    expect(
+      evaluarPersistenciaRevision(
+        previo,
+        {
+          cabecera: {
+            ...crearCabeceraSintetica({ version_actual: 2, updated_at: '2026-10-10T15:05:00Z', estado: 'RECONOCIDO_FALTANTE' }),
+            evidencia_conciliacion: 'Recibo SOC-30260 evidencia exacta',
+          },
+          versiones: [{ ...eventoOk, motivo: 'Otro motivo distinto', actor_nombre: 'OTRO ADMIN' }],
+        },
+        esperado,
+      ),
+    ).toBe('conflicto_concurrente');
+
+    // Falta evento de historial => incierto_no_atribuible
+    expect(
+      evaluarPersistenciaRevision(
+        previo,
+        {
+          cabecera: {
+            ...crearCabeceraSintetica({ version_actual: 2, updated_at: '2026-10-10T15:05:00Z', estado: 'RECONOCIDO_FALTANTE' }),
+            evidencia_conciliacion: 'Recibo SOC-30260 evidencia exacta',
+          },
+          versiones: [],
+        },
+        esperado,
+      ),
+    ).toBe('incierto_no_atribuible');
+
+    // Estado distinto => conflicto_concurrente
+    expect(
+      evaluarPersistenciaRevision(
+        previo,
+        {
+          cabecera: {
+            ...crearCabeceraSintetica({ version_actual: 2, updated_at: '2026-10-10T15:05:00Z', estado: 'OBSERVADO' }),
+            evidencia_conciliacion: 'Recibo SOC-30260 evidencia exacta',
+          },
+          versiones: [{ ...eventoOk, estado_nuevo: 'OBSERVADO' }],
+        },
         esperado,
       ),
     ).toBe('conflicto_concurrente');
@@ -440,21 +519,32 @@ describe('UX-001 Flujo operativo en RecibosHistoricosComponent', () => {
     expect(revisarSpy).toHaveBeenCalledTimes(1);
   });
 
-  it('tras pérdida de respuesta verifica estado persistido y confirma sin reenviar', async () => {
+  it('tras pérdida de respuesta verifica estado persistido con evidencia/motivo exactos y confirma sin reenviar', async () => {
     const revisarSpy = jasmine.createSpy('revisarEstado').and.rejectWith(new Error('network timeout'));
-    const detalleSpy = jasmine.createSpy('obtenerDetalle').and.returnValues(
-      Promise.resolve(crearDetalleSintetico()),
-      Promise.resolve(
-        crearDetalleSintetico(
-          {
-            estado: 'RECONOCIDO_FALTANTE',
-            version_actual: 2,
-            updated_at: '2026-10-10T15:05:00Z',
-          },
-          1,
-        ),
-      ),
-    );
+    let motivoEnviado = '';
+    let evidenciaEnviada: string | null = null;
+    revisarSpy.and.callFake(async (payload: { motivo: string; evidencia_conciliacion: string | null }) => {
+      motivoEnviado = payload.motivo;
+      evidenciaEnviada = payload.evidencia_conciliacion;
+      throw new Error('network timeout');
+    });
+    const detalleSpy = jasmine.createSpy('obtenerDetalle').and.callFake(async () => {
+      if (!motivoEnviado) {
+        return crearDetalleSintetico();
+      }
+      const det = crearDetalleSintetico(
+        {
+          estado: 'RECONOCIDO_FALTANTE',
+          version_actual: 2,
+          updated_at: '2026-10-10T15:05:00Z',
+        },
+        1,
+      );
+      det.cabecera.evidencia_conciliacion = evidenciaEnviada;
+      det.versiones[1].motivo = motivoEnviado;
+      det.versiones[1].actor_nombre = 'ADMIN SINTETICO';
+      return det;
+    });
     const { comp } = configurarModulo({ revisarEstado: revisarSpy, obtenerDetalle: detalleSpy });
 
     await comp.abrirDetalle(30260);
@@ -468,7 +558,8 @@ describe('UX-001 Flujo operativo en RecibosHistoricosComponent', () => {
 
     await comp.verificarEstadoPersistidoRevision();
     expect(comp.revEstadoEnvio()).toBe('confirmado');
-    expect(comp.modalMensajeOk()).toContain('SÍ se guardó en el servidor');
+    expect(comp.revOrigenConfirmacion()).toBe('verificacion_posterior');
+    expect(comp.modalMensajeOk()).toContain('verificación posterior');
     expect(revisarSpy).toHaveBeenCalledTimes(1);
   });
 
@@ -590,5 +681,136 @@ describe('UX-001 Flujo operativo en RecibosHistoricosComponent', () => {
       saldo_inicial_cubierto: false,
       evidencia_conciliacion: null,
     }));
+  });
+
+  // ── UX-001.R1: Regresión específica para HALL-UX-01..04 y HALL-UX-07 ────────
+  it('R1-C1: permite ID ERP manual fuera de ventana ±7 días, evita conflicto con candidato y limpia al cambiar recibo', async () => {
+    const revisarSpy = jasmine.createSpy('revisarEstado').and.resolveTo({
+      ok: true,
+      estado: 'CONCILIADO_EXISTENTE',
+      version_actual: 2,
+    });
+    const candidato = crearCandidatoErpSintetico({ pago_id: 9001 });
+    const { comp } = configurarModulo({ revisarEstado: revisarSpy });
+
+    await comp.abrirDetalle(30260);
+    comp.seleccionarOpcionRevision('CONCILIAR_ERP');
+    comp.seleccionarCandidatoRevision(candidato);
+    expect(comp.revPagoErpId()).toBe(9001);
+
+    // Ingresar ID manual reemplaza candidato sin conflicto
+    comp.actualizarPagoErpManual('9999');
+    expect(comp.revCandidatoSeleccionado()).toBeNull();
+    expect(comp.revPagoErpId()).toBe(9999);
+    expect(comp.evidenciaYMotivoGenerados().evidencia).toContain('ID manual');
+
+    comp.actualizarVerificacion('reciboFisicoVerificado', true);
+    comp.actualizarVerificacion('datosReciboVerificados', true);
+    comp.actualizarVerificacion('busquedaErpRealizada', true);
+    comp.actualizarVerificacion('existenciaPagoEquivalente', true);
+
+    await comp.aplicarRevision(false);
+    expect(revisarSpy).toHaveBeenCalledWith(jasmine.objectContaining({
+      nuevo_estado: 'CONCILIADO_EXISTENTE',
+      pago_erp_vinculado_id: 9999,
+    }));
+
+    // Limpieza al cambiar de recibo
+    await comp.abrirDetalle(30261);
+    expect(comp.revPagoErpManualInput()).toBe('');
+    expect(comp.revMostrarIdManual()).toBeFalse();
+    expect(comp.revCandidatoSeleccionado()).toBeNull();
+  });
+
+  it('R1-C3: salir sin reenviar en estado incierto guarda marca local sin PII y exige verificación al reabrir', async () => {
+    limpiarMarcaInciertaLocal(30260);
+    const revisarSpy = jasmine.createSpy('revisarEstado').and.rejectWith(new Error('Failed to fetch'));
+    const { comp } = configurarModulo({ revisarEstado: revisarSpy });
+
+    await comp.abrirDetalle(30260);
+    comp.actualizarVerificacion('reciboFisicoVerificado', true);
+    comp.actualizarVerificacion('datosReciboVerificados', true);
+    comp.actualizarVerificacion('busquedaErpRealizada', true);
+    comp.actualizarVerificacion('ausenciaPagoEquivalente', true);
+
+    await comp.aplicarRevision(false);
+    expect(comp.revEstadoEnvio()).toBe('incierto');
+
+    // No deja atrapado al operador: puede salir sin reenviar
+    comp.salirConResultadoIncierto();
+    expect(comp.detalleActual()).toBeNull();
+    expect(comp.errorGlobal()).toContain('podría haber sido registrada');
+
+    // Marca local guardada sin PII
+    const marca = leerMarcaInciertaLocal(30260);
+    expect(marca).not.toBeNull();
+    expect(marca?.versionPrevia).toBe(1);
+    expect(JSON.stringify(marca)).not.toContain('SOCIO');
+
+    // Reabrir bloquea nuevo envío hasta confirmar lectura de estado e historial
+    await comp.abrirDetalle(30260);
+    expect(comp.revMarcaInciertaPendiente()).not.toBeNull();
+    expect(comp.revEnvioBloqueado()).toBeTrue();
+    comp.confirmarLecturaEstadoIncierto();
+    expect(comp.revMarcaInciertaPendiente()).toBeNull();
+    expect(leerMarcaInciertaLocal(30260)).toBeNull();
+  });
+
+  it('R1-C4: ignora respuestas asíncronas obsoletas en abrirDetalle y buscarCandidatosRevision', async () => {
+    let resolver1!: (v: ReturnType<typeof crearDetalleSintetico>) => void;
+    let resolver2!: (v: ReturnType<typeof crearDetalleSintetico>) => void;
+    const obtenerSpy = jasmine.createSpy('obtenerDetalle').and.callFake((id: number) =>
+      id === 30260 ? new Promise(r => (resolver1 = r)) : new Promise(r => (resolver2 = r)),
+    );
+    const { comp } = configurarModulo({ obtenerDetalle: obtenerSpy });
+
+    const p1 = comp.abrirDetalle(30260);
+    const p2 = comp.abrirDetalle(30261);
+
+    resolver2(crearDetalleSintetico({ id: 30261, numero_fisico: '30261' }));
+    await p2;
+    resolver1(crearDetalleSintetico({ id: 30260, numero_fisico: '30260' }));
+    await p1;
+
+    // La respuesta obsoleta #30260 NO sobreescribe a #30261
+    expect(comp.detalleActual()?.cabecera.id).toBe(30261);
+  });
+
+  it('R1-C5: Ctrl+Enter repetido mientras procesando produce una sola invocación RPC y Escape no atrapa en incierto', async () => {
+    let resolver!: (v: { ok: boolean; estado: 'RECONOCIDO_FALTANTE'; version_actual: number }) => void;
+    const revisarSpy = jasmine.createSpy('revisarEstado').and.returnValue(new Promise(r => (resolver = r)));
+    const { comp } = configurarModulo({ revisarEstado: revisarSpy });
+
+    await comp.abrirDetalle(30260);
+    comp.actualizarVerificacion('reciboFisicoVerificado', true);
+    comp.actualizarVerificacion('datosReciboVerificados', true);
+    comp.actualizarVerificacion('busquedaErpRealizada', true);
+    comp.actualizarVerificacion('ausenciaPagoEquivalente', true);
+
+    const ev = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true });
+    comp.onModalKeydown(ev);
+    comp.onModalKeydown(ev);
+    comp.onModalKeydown(ev);
+    expect(comp.revEstadoEnvio()).toBe('procesando');
+
+    resolver({ ok: true, estado: 'RECONOCIDO_FALTANTE', version_actual: 2 });
+    await Promise.resolve();
+    expect(revisarSpy).toHaveBeenCalledTimes(1);
+
+    // Escape normal cierra modal cuando no está procesando ni incierto
+    comp.revEstadoEnvio.set('inactivo');
+    comp.onModalKeydown(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(comp.detalleActual()).toBeNull();
+  });
+
+  it('R1-C3 helper: guardar/leer/limpiar marca incierta no almacena PII', () => {
+    guardarMarcaInciertaLocal(55501, {
+      versionPrevia: 1,
+      updatedAtPrevio: '2026-10-10T15:00:00Z',
+      registradoAt: '2026-10-10T15:01:00Z',
+    });
+    expect(leerMarcaInciertaLocal(55501)?.versionPrevia).toBe(1);
+    limpiarMarcaInciertaLocal(55501);
+    expect(leerMarcaInciertaLocal(55501)).toBeNull();
   });
 });

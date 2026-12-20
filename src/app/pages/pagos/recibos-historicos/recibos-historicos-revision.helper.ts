@@ -45,6 +45,20 @@ export interface DefinicionVerificacion {
   etiqueta: string;
 }
 
+export type OrigenConfirmacionRevision = 'rpc_directo' | 'verificacion_posterior' | null;
+
+export type ResultadoPersistenciaRevision =
+  | 'confirmado_verificado'
+  | 'no_persistido'
+  | 'conflicto_concurrente'
+  | 'incierto_no_atribuible';
+
+export interface MarcaInciertaLocal {
+  versionPrevia: number;
+  updatedAtPrevio: string;
+  registradoAt: string;
+}
+
 export interface SnapshotRevisionPrevia {
   reciboId: number;
   versionActual: number;
@@ -52,6 +66,29 @@ export interface SnapshotRevisionPrevia {
   estado: EstadoReciboHistorico;
   pagoErpVinculadoId: number | null;
   saldoInicialCubierto: boolean;
+}
+
+export interface VersionRevisionResumen {
+  version_numero: number;
+  tipo_evento: string;
+  estado_nuevo: string;
+  motivo: string | null;
+  actor_nombre: string | null;
+}
+
+export interface DetallePersistenciaActual {
+  cabecera: ReciboHistoricoResumen & { evidencia_conciliacion?: string | null };
+  versiones: VersionRevisionResumen[];
+}
+
+export interface ExpectativaRevision {
+  reciboId: number;
+  nuevoEstado: EstadoReciboHistorico;
+  pagoErpVinculadoId: number | null;
+  saldoInicialCubierto: boolean;
+  motivo: string;
+  evidencia: string | null;
+  actorNombre?: string | null;
 }
 
 export interface ValidacionRevisionResultado {
@@ -341,7 +378,7 @@ export function generarEvidenciaYMotivoRevision(params: {
         `Ref ERP: #${candidatoErp.pago_id} ${candidatoErp.codigo_transaccion} (${candidatoErp.fecha_lima}, S/ ${Number(candidatoErp.monto_total).toFixed(2)})`,
       );
     } else if (pagoErpId !== null) {
-      partesRefErp.push(`Ref ERP: Pago #${pagoErpId}`);
+      partesRefErp.push(`Ref ERP: Pago #${pagoErpId} (ID manual)`);
     }
   }
 
@@ -450,8 +487,8 @@ export function validarRevisionFrontend(params: {
   }
 
   if (opcion === 'CONCILIAR_ERP') {
-    if (!pagoErpId) {
-      registrarError('rev-candidatos-erp', 'Seleccione un pago ERP elegible de la lista de candidatos.');
+    if (!pagoErpId || !Number.isInteger(pagoErpId) || pagoErpId <= 0) {
+      registrarError('rev-candidatos-erp', 'Seleccione un pago ERP elegible o ingrese un ID numérico entero positivo.');
     } else if (candidatoErp) {
       if (candidatoErp.anulado) {
         registrarError('rev-candidatos-erp', `El pago ERP #${candidatoErp.pago_id} está anulado y no es elegible.`);
@@ -501,23 +538,110 @@ export function esErrorDeRedOCierreIncertidumbre(mensaje: string): boolean {
 
 export function evaluarPersistenciaRevision(
   previo: SnapshotRevisionPrevia,
-  actual: ReciboHistoricoResumen,
-  esperado: {
-    nuevoEstado: EstadoReciboHistorico;
-    pagoErpVinculadoId: number | null;
-    saldoInicialCubierto: boolean;
-  },
-): 'confirmado' | 'conflicto_concurrente' | 'no_persistido' {
-  if (actual.version_actual === previo.versionActual && actual.updated_at === previo.updatedAt) {
+  actual: DetallePersistenciaActual,
+  esperado: ExpectativaRevision,
+): ResultadoPersistenciaRevision {
+  const cab = actual.cabecera;
+  if (cab.id !== previo.reciboId || cab.id !== esperado.reciboId) {
+    return 'incierto_no_atribuible';
+  }
+  if (cab.version_actual === previo.versionActual && cab.updated_at === previo.updatedAt) {
     return 'no_persistido';
   }
-  const mismoEstado = actual.estado === esperado.nuevoEstado;
-  const mismoSaldo = Boolean(actual.saldo_inicial_cubierto) === Boolean(esperado.saldoInicialCubierto);
-  const mismoPago = (actual.pago_erp_vinculado_id ?? null) === (esperado.pagoErpVinculadoId ?? null);
-  if (mismoEstado && mismoSaldo && mismoPago) {
-    return 'confirmado';
+  if (cab.version_actual > previo.versionActual + 1) {
+    return 'conflicto_concurrente';
   }
-  return 'conflicto_concurrente';
+  if (cab.version_actual !== previo.versionActual + 1) {
+    return 'incierto_no_atribuible';
+  }
+
+  const mismoEstado = cab.estado === esperado.nuevoEstado;
+  const mismoSaldo = Boolean(cab.saldo_inicial_cubierto) === Boolean(esperado.saldoInicialCubierto);
+  const mismoPago = (cab.pago_erp_vinculado_id ?? null) === (esperado.pagoErpVinculadoId ?? null);
+  if (!mismoEstado || !mismoSaldo || !mismoPago) {
+    return 'conflicto_concurrente';
+  }
+
+  if (esperado.evidencia !== null) {
+    const evActual = (cab.evidencia_conciliacion ?? '').trim();
+    const evEsperada = esperado.evidencia.trim();
+    if (!evActual) {
+      return 'incierto_no_atribuible';
+    }
+    if (evActual !== evEsperada) {
+      return 'conflicto_concurrente';
+    }
+  }
+
+  const evento = (actual.versiones ?? []).find(v => v.version_numero === cab.version_actual);
+  if (!evento) {
+    return 'incierto_no_atribuible';
+  }
+  if (evento.estado_nuevo !== esperado.nuevoEstado) {
+    return 'conflicto_concurrente';
+  }
+  if ((evento.motivo ?? '').trim() !== esperado.motivo.trim()) {
+    return 'conflicto_concurrente';
+  }
+  if (esperado.actorNombre && evento.actor_nombre) {
+    if (evento.actor_nombre.trim().toLowerCase() !== esperado.actorNombre.trim().toLowerCase()) {
+      return 'conflicto_concurrente';
+    }
+  }
+
+  return 'confirmado_verificado';
+}
+
+const STORAGE_KEY_INCIERTO = 'sigcoop_rh_incierto_v1';
+
+function leerMapaInciertas(): Record<string, MarcaInciertaLocal> {
+  try {
+    if (typeof sessionStorage === 'undefined') return {};
+    const raw = sessionStorage.getItem(STORAGE_KEY_INCIERTO);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, MarcaInciertaLocal>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function escribirMapaInciertas(mapa: Record<string, MarcaInciertaLocal>): void {
+  try {
+    if (typeof sessionStorage === 'undefined') return;
+    if (Object.keys(mapa).length === 0) {
+      sessionStorage.removeItem(STORAGE_KEY_INCIERTO);
+    } else {
+      sessionStorage.setItem(STORAGE_KEY_INCIERTO, JSON.stringify(mapa));
+    }
+  } catch {
+    // Silencioso si storage no está disponible
+  }
+}
+
+/** Marca local mínima sin PII ni credenciales para impedir reenvío ciego tras cierre/F5. */
+export function leerMarcaInciertaLocal(reciboId: number): MarcaInciertaLocal | null {
+  const mapa = leerMapaInciertas();
+  return mapa[String(reciboId)] ?? null;
+}
+
+export function guardarMarcaInciertaLocal(reciboId: number, marca: MarcaInciertaLocal): void {
+  const mapa = leerMapaInciertas();
+  mapa[String(reciboId)] = {
+    versionPrevia: marca.versionPrevia,
+    updatedAtPrevio: marca.updatedAtPrevio,
+    registradoAt: marca.registradoAt,
+  };
+  escribirMapaInciertas(mapa);
+}
+
+export function limpiarMarcaInciertaLocal(reciboId: number): void {
+  const mapa = leerMapaInciertas();
+  const key = String(reciboId);
+  if (key in mapa) {
+    delete mapa[key];
+    escribirMapaInciertas(mapa);
+  }
 }
 
 export function buscarSiguientePendienteId(
