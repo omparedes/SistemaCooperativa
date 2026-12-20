@@ -433,34 +433,63 @@ describe('UX-001 Flujo operativo en RecibosHistoricosComponent', () => {
     }));
   });
 
-  it('registra cobertura por saldo de apertura con sustento obligatorio >= 10', async () => {
-    const revisarSpy = jasmine.createSpy('revisarEstado').and.resolveTo({
-      ok: true,
-      estado: 'CONCILIADO_EXISTENTE',
-      version_actual: 2,
-    });
+  it('bloquea COBERTURA_APERTURA en UI operativa y conserva su validación de sustento en el contrato helper (UX-002.01)', async () => {
+    const revisarSpy = jasmine.createSpy('revisarEstado');
     const { comp } = configurarModulo({ revisarEstado: revisarSpy });
 
     await comp.abrirDetalle(30260);
     comp.seleccionarOpcionRevision('COBERTURA_APERTURA');
-    comp.actualizarVerificacion('reciboFisicoVerificado', true);
-    comp.actualizarVerificacion('datosReciboVerificados', true);
-    comp.actualizarVerificacion('busquedaErpRealizada', true);
-    comp.actualizarVerificacion('coberturaAperturaVerificada', true);
-
-    // Sin sustento => bloqueado
-    await comp.aplicarRevision(false);
+    // No debe cambiar desde INGRESO_FALTANTE ni activar saldo_inicial_cubierto
+    expect(comp.revOpcion()).toBe('INGRESO_FALTANTE');
+    expect(comp.revSaldoInicial()).toBeFalse();
+    expect(comp.opcionesRevisionPrincipales().map(o => o.id)).toEqual(['INGRESO_FALTANTE', 'CONCILIAR_ERP']);
     expect(revisarSpy).not.toHaveBeenCalled();
-    expect(comp.modalError()).toContain('mínimo 10 caracteres');
 
-    // Con sustento >= 10 => confirmado
-    comp.revObservacionesAdicionales.set('Cubierto en acta de apertura 2026');
-    await comp.aplicarRevision(false);
-    expect(revisarSpy).toHaveBeenCalledWith(jasmine.objectContaining({
-      nuevo_estado: 'CONCILIADO_EXISTENTE',
-      pago_erp_vinculado_id: null,
-      saldo_inicial_cubierto: true,
-    }));
+    // El helper mantiene intacta la validación de sustento >= 10 para el contrato backend/histórico
+    const cab = crearCabeceraSintetica();
+    const sinSustento = validarRevisionFrontend({
+      esAdmin: true,
+      cabecera: cab,
+      opcion: 'COBERTURA_APERTURA',
+      verificaciones: {
+        reciboFisicoVerificado: true,
+        datosReciboVerificados: true,
+        busquedaErpRealizada: true,
+        ausenciaPagoEquivalente: false,
+        existenciaPagoEquivalente: false,
+        coberturaAperturaVerificada: true,
+      },
+      pagoErpId: null,
+      candidatoErp: null,
+      observacionesAdicionales: '',
+      evidenciaGenerada: 'Evidencia corta',
+      motivoGenerado: 'Motivo de prueba',
+    });
+    expect(sinSustento.valido).toBeFalse();
+    expect(sinSustento.mensajeResumen).toContain('mínimo 10 caracteres');
+
+    // Con bloquearOpcionesOcultas: true, el helper también rechaza opciones ocultas
+    const ocultaBloqueada = validarRevisionFrontend({
+      esAdmin: true,
+      cabecera: cab,
+      opcion: 'COBERTURA_APERTURA',
+      verificaciones: {
+        reciboFisicoVerificado: true,
+        datosReciboVerificados: true,
+        busquedaErpRealizada: true,
+        ausenciaPagoEquivalente: false,
+        existenciaPagoEquivalente: false,
+        coberturaAperturaVerificada: true,
+      },
+      pagoErpId: null,
+      candidatoErp: null,
+      observacionesAdicionales: 'Cubierto en acta de apertura 2026',
+      evidenciaGenerada: 'Evidencia documental completa de apertura 2026',
+      motivoGenerado: 'Motivo de prueba',
+      bloquearOpcionesOcultas: true,
+    });
+    expect(ocultaBloqueada.valido).toBeFalse();
+    expect(ocultaBloqueada.erroresPorCampo['rev-opcion']).toContain('no está habilitada');
   });
 
   it('bloquea verificaciones incompletas, mantiene modal abierto y no llama al backend', async () => {

@@ -28,6 +28,8 @@ export interface OpcionRevisionConfig {
   saldoInicialCubierto: boolean;
   grupo: 'principal' | 'secundario';
   permitidoRegularizacion: boolean;
+  /** UX-002.01: oculta visualmente en el flujo operativo sin eliminar el contrato backend/histórico. */
+  ocultaEnFlujoOperativo?: boolean;
 }
 
 export interface VerificacionesRevision {
@@ -111,7 +113,7 @@ export const OPCIONES_REVISION: ReadonlyArray<OpcionRevisionConfig> = [
   {
     id: 'INGRESO_FALTANTE',
     titulo: 'Ingreso faltante',
-    descripcion: 'El recibo físico no tiene pago equivalente registrado en el ERP.',
+    descripcion: 'El recibo físico corresponde a un pago que no está registrado en el ERP.',
     estadoTecnico: 'RECONOCIDO_FALTANTE',
     saldoInicialCubierto: false,
     grupo: 'principal',
@@ -120,7 +122,7 @@ export const OPCIONES_REVISION: ReadonlyArray<OpcionRevisionConfig> = [
   {
     id: 'CONCILIAR_ERP',
     titulo: 'Conciliar con pago existente',
-    descripcion: 'Existe un pago digital vigente en el ERP por el mismo pagador e importe.',
+    descripcion: 'El recibo físico corresponde a un pago ya registrado en el ERP.',
     estadoTecnico: 'CONCILIADO_EXISTENTE',
     saldoInicialCubierto: false,
     grupo: 'principal',
@@ -134,6 +136,7 @@ export const OPCIONES_REVISION: ReadonlyArray<OpcionRevisionConfig> = [
     saldoInicialCubierto: true,
     grupo: 'principal',
     permitidoRegularizacion: false,
+    ocultaEnFlujoOperativo: true,
   },
   {
     id: 'OBSERVADO',
@@ -245,9 +248,20 @@ export function obtenerBadgeClaseEstado(
 }
 
 export function obtenerOpcionesRevision(esRegularizacion: boolean): OpcionRevisionConfig[] {
+  const activas = OPCIONES_REVISION.filter(o => !o.ocultaEnFlujoOperativo);
   return esRegularizacion
-    ? OPCIONES_REVISION.filter(o => o.permitidoRegularizacion)
-    : [...OPCIONES_REVISION];
+    ? activas.filter(o => o.permitidoRegularizacion)
+    : activas;
+}
+
+export function esOpcionRevisionHabilitadaEnUI(
+  opcion: ResultadoRevisionOpcion,
+  esRegularizacion = false,
+): boolean {
+  const cfg = OPCIONES_REVISION.find(o => o.id === opcion);
+  if (!cfg || cfg.ocultaEnFlujoOperativo) return false;
+  if (esRegularizacion && !cfg.permitidoRegularizacion) return false;
+  return true;
 }
 
 export function obtenerConfigOpcionRevision(opcion: ResultadoRevisionOpcion): OpcionRevisionConfig {
@@ -257,7 +271,9 @@ export function obtenerConfigOpcionRevision(opcion: ResultadoRevisionOpcion): Op
 export function obtenerOpcionInicialDesdeCabecera(cab: ReciboHistoricoResumen): ResultadoRevisionOpcion {
   if (cab.regularizacion_tarjetas) return 'OBSERVADO';
   if (cab.estado === 'CONCILIADO_EXISTENTE') {
-    return cab.saldo_inicial_cubierto ? 'COBERTURA_APERTURA' : 'CONCILIAR_ERP';
+    // UX-002.01: Nunca preseleccionar COBERTURA_APERTURA; si el registro histórico
+    // fue clasificado previamente como apertura, mostrarlo como solo lectura y usar OBSERVADO.
+    return cab.saldo_inicial_cubierto ? 'OBSERVADO' : 'CONCILIAR_ERP';
   }
   if (cab.estado === 'OBSERVADO') return 'OBSERVADO';
   if (cab.estado === 'ANULADO') return 'ANULADO';
@@ -433,6 +449,7 @@ export function validarRevisionFrontend(params: {
   observacionesAdicionales: string;
   evidenciaGenerada: string | null;
   motivoGenerado: string;
+  bloquearOpcionesOcultas?: boolean;
 }): ValidacionRevisionResultado {
   const {
     esAdmin,
@@ -444,6 +461,7 @@ export function validarRevisionFrontend(params: {
     observacionesAdicionales,
     evidenciaGenerada,
     motivoGenerado,
+    bloquearOpcionesOcultas = false,
   } = params;
   const errores: Record<string, string> = {};
   let primerCampo: string | null = null;
@@ -466,6 +484,12 @@ export function validarRevisionFrontend(params: {
 
   const esReg = Boolean(cabecera.regularizacion_tarjetas);
   const cfg = obtenerConfigOpcionRevision(opcion);
+  if (bloquearOpcionesOcultas && cfg.ocultaEnFlujoOperativo) {
+    registrarError(
+      'rev-opcion',
+      'La opción seleccionada no está habilitada en el flujo operativo actual. Elija Ingreso faltante o Conciliar con pago existente.',
+    );
+  }
   if (esReg && !cfg.permitidoRegularizacion) {
     registrarError('rev-opcion', 'La regularización de tarjetas solo admite Observado, Pendiente o Anulado.');
   }

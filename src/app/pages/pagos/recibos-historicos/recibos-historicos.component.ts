@@ -25,6 +25,7 @@ import {
   buscarSiguientePendienteId,
   crearVerificacionesVacias,
   esErrorDeRedOCierreIncertidumbre,
+  esOpcionRevisionHabilitadaEnUI,
   EstadoEnvioRevision,
   evaluarPersistenciaRevision,
   ExpectativaRevision,
@@ -46,6 +47,21 @@ import {
   validarRevisionFrontend,
   VerificacionesRevision,
 } from './recibos-historicos-revision.helper';
+import {
+  calcularRangoFechasMes,
+  construirResumenTalonario,
+  derivarAmbitoInterno,
+  derivarSerieInterna,
+  etiquetaTipoTalonario,
+  formatearNombreTalonarioAmigable,
+  formatearNumeroFolio,
+  formatearRangoFolios,
+  inferirMesDeTalonario,
+  MESES_AUDITORIA,
+  normalizarFolioInput,
+  TIPOS_TALONARIO_SIMPLIFICADO,
+  validarFormularioTalonario,
+} from './recibos-historicos-talonarios.helper';
 import { RecibosHistoricosService } from './recibos-historicos.service';
 
 @Component({
@@ -406,40 +422,86 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
       <!-- TAB 2: BÚSQUEDA Y REVISIÓN -->
       @if (tabActiva() === 'revision') {
         <div class="space-y-4 rounded-2xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-700 dark:bg-gray-dark">
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-7">
-            <input type="date" class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                   [value]="filtroDesde()" (input)="filtroDesde.set(asValue($event))"/>
-            <input type="date" class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                   [value]="filtroHasta()" (input)="filtroHasta.set(asValue($event))"/>
-            <select class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                    [value]="filtroTalonarioId() ?? ''" (change)="filtroTalonarioId.set(asNumberOrNull($event))">
-              <option value="">Todos los talonarios</option>
-              @for (tl of talonarios(); track tl.id) {
-                <option [value]="tl.id">{{ tl.codigo_talonario }}</option>
-              }
-            </select>
-            <input type="text" placeholder="Folio, descripción, período o pagador…" class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                   [value]="filtroTexto()" (input)="filtroTexto.set(asValue($event))"/>
-            <select class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                    [value]="filtroEstado()" (change)="filtroEstado.set(asValue($event))">
-              <option value="">Todos los estados</option>
-              <option value="BORRADOR">Borrador</option>
-              <option value="REGISTRADO_PENDIENTE">Pendiente de revisión</option>
-              <option value="OBSERVADO">Observado</option>
-              <option value="CONCILIADO_EXISTENTE">Conciliado (existente / apertura)</option>
-              <option value="RECONOCIDO_FALTANTE">Ingreso faltante reconocido</option>
-              <option value="ANULADO">Anulado</option>
-            </select>
-            <select class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                    [value]="filtroMetodo()" (change)="filtroMetodo.set(asValue($event))">
-              <option value="">Todos métodos</option>
-              <option value="Efectivo">Efectivo</option>
-              <option value="Transferencia">Transferencia</option>
-            </select>
-            <button type="button" (click)="buscarRecibos(true)"
-                    class="h-9 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700">
-              Buscar
-            </button>
+          <!-- UX-002.08: Organización mensual y filtros operativos -->
+          <div class="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-8">
+            <div>
+              <label for="rev-filtro-anio" class="mb-0.5 block text-[10px] font-medium text-gray-500">Año</label>
+              <input id="rev-filtro-anio" type="number" min="2020" max="2035"
+                     class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                     [value]="filtroAnio()" (input)="cambiarFiltroAnio(asNumberOrNull($event))"/>
+            </div>
+            <div>
+              <label for="rev-filtro-mes" class="mb-0.5 block text-[10px] font-medium text-gray-500">Mes</label>
+              <select id="rev-filtro-mes" class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                      [value]="filtroMes() ?? ''" (change)="cambiarFiltroMes(asNumberOrNull($event))">
+                <option value="">Todos los meses</option>
+                @for (m of mesesAuditoria; track m.numero) {
+                  <option [value]="m.numero">{{ m.nombre }}</option>
+                }
+              </select>
+            </div>
+            <div>
+              <label for="rev-filtro-tipo" class="mb-0.5 block text-[10px] font-medium text-gray-500">Pagador</label>
+              <select id="rev-filtro-tipo" class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                      [value]="filtroTipoPagador()" (change)="filtroTipoPagador.set(asValue($event))">
+                <option value="">Todos</option>
+                <option value="socio">Socios</option>
+                <option value="inquilino">Inquilinos</option>
+                <option value="tercero">Terceros</option>
+              </select>
+            </div>
+            <div>
+              <label for="rev-filtro-tal" class="mb-0.5 block text-[10px] font-medium text-gray-500">Talonario</label>
+              <select id="rev-filtro-tal" class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                      [value]="filtroTalonarioId() ?? ''" (change)="filtroTalonarioId.set(asNumberOrNull($event))">
+                <option value="">Todos los talonarios</option>
+                @for (tl of talonarios(); track tl.id) {
+                  <option [value]="tl.id">{{ tl.codigo_talonario }}</option>
+                }
+              </select>
+            </div>
+            <div>
+              <label for="rev-filtro-estado" class="mb-0.5 block text-[10px] font-medium text-gray-500">Estado</label>
+              <select id="rev-filtro-estado" class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                      [value]="filtroEstado()" (change)="filtroEstado.set(asValue($event))">
+                <option value="">Todos los estados</option>
+                <option value="BORRADOR">Borrador</option>
+                <option value="REGISTRADO_PENDIENTE">Pendiente de revisión</option>
+                <option value="OBSERVADO">Observado</option>
+                <option value="CONCILIADO_EXISTENTE">Conciliado (existente / apertura)</option>
+                <option value="RECONOCIDO_FALTANTE">Ingreso faltante reconocido</option>
+                <option value="ANULADO">Anulado</option>
+              </select>
+            </div>
+            <div>
+              <label for="rev-filtro-metodo" class="mb-0.5 block text-[10px] font-medium text-gray-500">Método</label>
+              <select id="rev-filtro-metodo" class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                      [value]="filtroMetodo()" (change)="filtroMetodo.set(asValue($event))">
+                <option value="">Todos métodos</option>
+                <option value="Efectivo">Efectivo</option>
+                <option value="Transferencia">Transferencia</option>
+              </select>
+            </div>
+            <div class="col-span-2">
+              <label for="rev-filtro-texto" class="mb-0.5 block text-[10px] font-medium text-gray-500">Buscar</label>
+              <div class="flex gap-1.5">
+                <input id="rev-filtro-texto" type="text" placeholder="Folio, descripción, período o pagador…"
+                       class="h-9 flex-1 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                       [value]="filtroTexto()" (input)="filtroTexto.set(asValue($event))"/>
+                <button type="button" (click)="buscarRecibos(true)"
+                        class="h-9 shrink-0 rounded-lg bg-brand-600 px-3 text-xs font-semibold text-white hover:bg-brand-700">
+                  Buscar
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-[11px] text-gray-500 dark:text-gray-400">
+            <span>Rango de fechas:</span>
+            <input type="date" class="h-7 rounded border border-gray-300 bg-gray-50 px-2 text-[11px] dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                   [value]="filtroDesde()" (input)="filtroDesde.set(asValue($event)); filtroMes.set(null)"/>
+            <span>al</span>
+            <input type="date" class="h-7 rounded border border-gray-300 bg-gray-50 px-2 text-[11px] dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                   [value]="filtroHasta()" (input)="filtroHasta.set(asValue($event)); filtroMes.set(null)"/>
           </div>
 
           <!-- Indicadores de avance (vista actual, UX-HIST-004) -->
@@ -531,241 +593,226 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
         </div>
       }
 
-      <!-- TAB 3: PANEL DE AVANCE -->
+      <!-- TAB 3: PANEL DE AVANCE (UX-002.09 orientado al seguimiento) -->
       @if (tabActiva() === 'panel') {
         <div class="space-y-4">
-          <div class="flex flex-wrap items-end gap-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-dark">
-            <div>
-              <label class="mb-1 block text-xs text-gray-500">Dimensión temporal</label>
-              <select class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                      [value]="panelModoFecha()" (change)="panelModoFecha.set($any(asValue($event)))">
-                <option value="original">Fecha original del documento</option>
-                <option value="digitacion">Fecha de digitación (Lima)</option>
-              </select>
+          <div class="flex flex-wrap items-end justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-dark">
+            <div class="flex flex-wrap items-end gap-2.5">
+              <div>
+                <label for="panel-anio" class="mb-1 block text-[11px] font-medium text-gray-500">Ejercicio</label>
+                <input id="panel-anio" type="number" min="2020" max="2035"
+                       class="h-9 w-20 rounded-lg border border-gray-300 bg-gray-50 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                       [value]="panelAnio()" (input)="panelAnio.set(asNumberOrZero($event) || 2026)"/>
+              </div>
+              <div>
+                <label for="panel-mes" class="mb-1 block text-[11px] font-medium text-gray-500">Mes</label>
+                <select id="panel-mes"
+                        class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                        [value]="panelMesMeta() ?? ''" (change)="panelMesMeta.set(asNumberOrNull($event))">
+                  <option value="">Anual (todos)</option>
+                  @for (m of mesesAuditoria; track m.numero) {
+                    <option [value]="m.numero">{{ m.nombre }}</option>
+                  }
+                </select>
+              </div>
+              <div>
+                <label for="panel-tipo" class="mb-1 block text-[11px] font-medium text-gray-500">Tipo de pagador</label>
+                <select id="panel-tipo"
+                        class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                        [value]="panelTipoPagador()" (change)="panelTipoPagador.set(asValue($event))">
+                  <option value="">Todos</option>
+                  <option value="socio">Socios</option>
+                  <option value="inquilino">Inquilinos</option>
+                  <option value="tercero">Terceros</option>
+                </select>
+              </div>
+              <div>
+                <label for="panel-talonario" class="mb-1 block text-[11px] font-medium text-gray-500">Talonario / Lote</label>
+                <select id="panel-talonario"
+                        class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                        [value]="panelTalonarioId() ?? ''" (change)="panelTalonarioId.set(asNumberOrNull($event))">
+                  <option value="">Todos</option>
+                  @for (tl of talonariosFiltradosPanel(); track tl.id) {
+                    <option [value]="tl.id">{{ tl.codigo_talonario }}</option>
+                  }
+                </select>
+              </div>
+              <div>
+                <label for="panel-modo-fecha" class="mb-1 block text-[11px] font-medium text-gray-500">Dimensión temporal</label>
+                <select id="panel-modo-fecha"
+                        class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                        [value]="panelModoFecha()" (change)="panelModoFecha.set($any(asValue($event)))">
+                  <option value="original">Fecha original del documento</option>
+                  <option value="digitacion">Fecha de digitación (Lima)</option>
+                </select>
+              </div>
+              <button type="button" (click)="cargarPanelAvance()"
+                      class="h-9 rounded-lg bg-brand-600 px-4 text-xs font-semibold text-white hover:bg-brand-700">
+                Actualizar panel
+              </button>
             </div>
-            <div>
-              <label class="mb-1 block text-xs text-gray-500">Talonario</label>
-              <select class="h-9 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                      [value]="panelTalonarioId() ?? ''" (change)="panelTalonarioId.set(asNumberOrNull($event))">
-                <option value="">Todos</option>
-                @for (tl of talonarios(); track tl.id) {
-                  <option [value]="tl.id">{{ tl.codigo_talonario }}</option>
-                }
-              </select>
-            </div>
-            <div>
-              <label class="mb-1 block text-xs text-gray-500">Mes meta (opcional)</label>
-              <input type="number" min="1" max="12" placeholder="Anual"
-                     class="h-9 w-24 rounded-lg border border-gray-300 bg-gray-50 px-2.5 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
-                     [value]="panelMesMeta() ?? ''" (input)="panelMesMeta.set(asNumberOrNull($event))"/>
-            </div>
-            <button type="button" (click)="cargarPanelAvance()"
-                    class="h-9 rounded-lg bg-brand-600 px-4 text-xs font-semibold text-white hover:bg-brand-700">
-              Actualizar panel
-            </button>
+            @if (auth.esAdmin()) {
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" (click)="abrirModalNuevoTalonario()"
+                        class="h-9 rounded-lg bg-emerald-600 px-3.5 text-xs font-semibold text-white hover:bg-emerald-700">
+                  + Nuevo talonario
+                </button>
+                <button type="button" (click)="abrirModalMeta()"
+                        class="h-9 rounded-lg border border-brand-600 px-3.5 text-xs font-semibold text-brand-700 hover:bg-brand-50 dark:text-brand-300 dark:hover:bg-brand-900/30">
+                  Configurar meta
+                </button>
+              </div>
+            }
           </div>
 
           @if (panel(); as p) {
             @if (p.excede_esperado) {
               <div class="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-semibold text-amber-800 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-200">
-                Alerta: la cantidad de documentos capturados ({{ p.total_documentos }}) supera el total esperado ({{ p.cantidad_esperada }}). Revise el inventario físico.
+                Alerta: la cantidad de documentos capturados ({{ p.total_documentos }}) supera la meta confirmada ({{ p.cantidad_esperada }}). Revise el inventario físico.
               </div>
             }
 
-            <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div class="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
-                <div class="text-xs text-gray-500">Documentos distintos</div>
-                <div class="mt-1 text-xl font-bold text-gray-800 dark:text-white">{{ p.total_documentos }}</div>
+            <div class="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+              <div class="rounded-xl border border-gray-200 bg-white p-3.5 dark:border-gray-700 dark:bg-gray-dark">
+                <div class="text-[11px] font-medium text-gray-500">Digitalizados</div>
+                <div class="mt-1 text-2xl font-bold text-gray-800 dark:text-white">{{ p.total_documentos }}</div>
                 @if (p.regularizaciones_tarjetas !== undefined) {
-                  <p class="text-xs">Individuales: {{ p.recibos_individuales }} · Regularizaciones: {{ p.regularizaciones_tarjetas }}</p>
+                  <p class="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400">
+                    Ind.: {{ p.recibos_individuales }} · Reg.: {{ p.regularizaciones_tarjetas }}
+                  </p>
                 }
               </div>
-              <div class="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
-                <div class="text-xs text-gray-500">Esperado / Avance ({{ p.cobertura_meta }})</div>
-                <div class="mt-1 text-xl font-bold text-brand-600 dark:text-brand-300">
+              <div class="rounded-xl border border-blue-200 bg-blue-50/60 p-3.5 dark:border-blue-800 dark:bg-blue-900/20">
+                <div class="text-[11px] font-medium text-blue-700 dark:text-blue-300">Conciliados</div>
+                <div class="mt-1 text-2xl font-bold text-blue-800 dark:text-blue-200">{{ p.conciliados }}</div>
+              </div>
+              <div class="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 dark:border-emerald-800 dark:bg-emerald-900/20">
+                <div class="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">Faltantes rec.</div>
+                <div class="mt-1 text-2xl font-bold text-emerald-800 dark:text-emerald-200">{{ p.reconocidos_faltantes }}</div>
+              </div>
+              <div class="rounded-xl border border-sky-200 bg-sky-50/60 p-3.5 dark:border-sky-800 dark:bg-sky-900/20">
+                <div class="text-[11px] font-medium text-sky-700 dark:text-sky-300">Pendientes</div>
+                <div class="mt-1 text-2xl font-bold text-sky-800 dark:text-sky-200">{{ p.pendientes_revision }}</div>
+              </div>
+              <div class="rounded-xl border border-amber-200 bg-amber-50/60 p-3.5 dark:border-amber-800 dark:bg-amber-900/20">
+                <div class="text-[11px] font-medium text-amber-700 dark:text-amber-300">Observados</div>
+                <div class="mt-1 text-2xl font-bold text-amber-800 dark:text-amber-200">{{ p.observados }}</div>
+              </div>
+              <div class="rounded-xl border border-red-200 bg-red-50/60 p-3.5 dark:border-red-800 dark:bg-red-900/20">
+                <div class="text-[11px] font-medium text-red-700 dark:text-red-300">Anulados</div>
+                <div class="mt-1 text-2xl font-bold text-red-800 dark:text-red-200">{{ p.anulados }}</div>
+              </div>
+              <div class="rounded-xl border border-brand-200 bg-brand-50/60 p-3.5 dark:border-brand-800 dark:bg-brand-900/20">
+                <div class="text-[11px] font-medium text-brand-700 dark:text-brand-300">Avance vs meta</div>
+                <div class="mt-1 text-lg font-bold text-brand-700 dark:text-brand-200">
                   @if (p.cantidad_esperada !== null) {
-                    {{ p.porcentaje_captura | number:'1.2-2' }}% ({{ p.total_documentos }} / {{ p.cantidad_esperada }})
+                    {{ p.porcentaje_captura | number:'1.1-1' }}%
                   } @else {
                     Por determinar
                   }
                 </div>
-              </div>
-              <div class="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
-                <div class="text-xs text-gray-500">Conciliados / Faltantes rec.</div>
-                <div class="mt-1 text-xl font-bold text-emerald-600">{{ p.conciliados }} / {{ p.reconocidos_faltantes }}</div>
-              </div>
-              <div class="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
-                <div class="text-xs text-gray-500">Pendientes / Observados / Anulados</div>
-                <div class="mt-1 text-xl font-bold text-amber-600">{{ p.pendientes_revision }} / {{ p.observados }} / {{ p.anulados }}</div>
+                <p class="mt-0.5 text-[10px] text-gray-600 dark:text-gray-300">
+                  @if (p.cantidad_esperada !== null) {
+                    {{ p.total_documentos }} / {{ p.cantidad_esperada }} ({{ p.cobertura_meta }})
+                  } @else {
+                    Meta no confirmada
+                  }
+                </p>
               </div>
             </div>
 
             <div class="rounded-xl border border-gray-200 bg-white p-4 text-xs dark:border-gray-700 dark:bg-gray-dark">
               @if (p.faltantes_estado === 'CALCULADO' && p.faltantes_numeracion.length > 0) {
-                <strong>Faltantes en rango numérico:</strong>
+                <strong>Folios aún no registrados en rango numérico ({{ p.faltantes_numeracion.length }}):</strong>
                 <span class="ml-2 font-mono text-gray-600 dark:text-gray-300">{{ p.faltantes_numeracion.slice(0, 50).join(', ') }}</span>
+                <p class="mt-1 text-[11px] text-gray-500">
+                  Nota: un folio no registrado no acredita automáticamente que el recibo físico haya sido emitido ni faltante.
+                </p>
               } @else if (p.faltantes_estado === 'NO_DETERMINADO_ALFANUMERICO') {
-                <span class="text-amber-700 dark:text-amber-300">Faltantes por numeración: no determinados automáticamente por existir folios alfanuméricos.</span>
+                <span class="text-amber-700 dark:text-amber-300">Folios sin registrar: no determinados automáticamente por existir numeración alfanumérica.</span>
               } @else if (p.faltantes_estado === 'SIN_RANGO') {
-                <span class="text-gray-500">Faltantes por numeración: rango inicial/final no configurado en el talonario.</span>
+                <span class="text-gray-500">Folios sin registrar: rango inicial/final no configurado en el talonario seleccionado.</span>
               } @else {
-                <span class="text-gray-500">Seleccione un talonario para inspeccionar faltantes de numeración.</span>
+                <span class="text-gray-500">Seleccione un talonario específico para inspeccionar los folios aún no registrados de su rango numérico.</span>
               }
             </div>
           }
 
-          @if (auth.esAdmin()) {
-            <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
-              <div class="space-y-2 rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
-                <div class="flex items-center justify-between">
-                  <h3 class="text-xs font-bold text-gray-800 dark:text-white">
-                    {{ editandoTalonarioId() ? 'Editar Talonario #' + editandoTalonarioId() : 'Configurar Talonario Físico (Administrador)' }}
-                  </h3>
-                  @if (editandoTalonarioId()) {
-                    <button type="button" (click)="cancelarEdicionTalonario()"
-                            class="text-[11px] font-medium text-gray-500 underline hover:text-gray-700">
-                      Cancelar edición
-                    </button>
-                  }
-                </div>
-                <div class="grid grid-cols-2 gap-2">
-                  <div>
-                    <label class="mb-0.5 block text-[11px] text-gray-500">Código talonario *</label>
-                    <input type="text" placeholder="Ej. SOC-034101-034200" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                           [value]="nuevoTalCodigo()" (input)="nuevoTalCodigo.set(asValue($event))"/>
-                  </div>
-                  <div>
-                    <label class="mb-0.5 block text-[11px] text-gray-500">Serie / Identificador interno *</label>
-                    <input type="text" placeholder="Ej. SOC, INQ o 001" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                           [value]="nuevoTalSerie()" (input)="nuevoTalSerie.set(asValue($event))"/>
-                  </div>
-                  <div>
-                    <label class="mb-0.5 block text-[11px] text-gray-500">Ámbito / Libro</label>
-                    <input type="text" placeholder="Ej. 2026-034101-034200" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                           [value]="nuevoTalAmbito()" (input)="nuevoTalAmbito.set(asValue($event))"/>
-                  </div>
-                  <div>
-                    <label class="mb-0.5 block text-[11px] text-gray-500">Pagador objetivo</label>
-                    <select class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                            [value]="nuevoTalTipo()" (change)="nuevoTalTipo.set(asValue($event))">
-                      <option value="mixto">Mixto</option>
-                      <option value="socio">Solo Socios</option>
-                      <option value="inquilino">Solo Inquilinos</option>
-                      <option value="tercero">Solo Terceros</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label class="mb-0.5 block text-[11px] text-gray-500">Inicio emisión autorizada (talonario)</label>
-                    <input type="date" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                           [value]="nuevoTalInicio()" (input)="nuevoTalInicio.set(asValue($event))"/>
-                  </div>
-                  <div>
-                    <label class="mb-0.5 block text-[11px] text-gray-500">Corte real de emisión (opc., no inventar)</label>
-                    <input type="date" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                           [value]="nuevoTalCorte()" (input)="nuevoTalCorte.set(asValue($event))"/>
-                  </div>
-                  <div>
-                    <label class="mb-0.5 block text-[11px] text-gray-500">Folio desde (opc.)</label>
-                    <input type="number" placeholder="Ej. 34101" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                           [value]="nuevoTalDesde() ?? ''" (input)="nuevoTalDesde.set(asNumberOrNull($event))"/>
-                  </div>
-                  <div>
-                    <label class="mb-0.5 block text-[11px] text-gray-500">Folio hasta (opc.)</label>
-                    <input type="number" placeholder="Ej. 34200" class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                           [value]="nuevoTalHasta() ?? ''" (input)="nuevoTalHasta.set(asNumberOrNull($event))"/>
-                  </div>
-                  <div class="col-span-2 flex items-center justify-between gap-2">
-                    <input type="text" placeholder="Observación de configuración (opc.)" class="h-8 flex-1 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                           [value]="nuevoTalObservacion()" (input)="nuevoTalObservacion.set(asValue($event))"/>
-                    <label class="flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300">
-                      <input type="checkbox" [checked]="nuevoTalActivo()" (change)="nuevoTalActivo.set(asChecked($event))"/>
-                      Activo
-                    </label>
-                  </div>
-                </div>
-                <button type="button" (click)="crearTalonario()"
-                        class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white">
-                  {{ editandoTalonarioId() ? 'Actualizar Talonario' : 'Guardar Talonario' }}
-                </button>
-              </div>
-
-              <div class="space-y-2 rounded-2xl border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-dark">
-                <h3 class="text-xs font-bold text-gray-800 dark:text-white">Confirmar Meta de Avance / Cierre Referencia</h3>
-                <div class="grid grid-cols-2 gap-2">
-                  <input type="number" placeholder="Cantidad esperada" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="metaCantidad()" (input)="metaCantidad.set(asNumberOrZero($event))"/>
-                  <input type="number" step="0.01" placeholder="Monto cierre ref. (opc.)" class="h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="metaCierre() ?? ''" (input)="metaCierre.set(asNumberOrNull($event))"/>
-                  <input type="text" placeholder="Fuente confirmación *" class="col-span-2 h-8 rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700"
-                         [value]="metaFuente()" (input)="metaFuente.set(asValue($event))"/>
-                </div>
-                <button type="button" (click)="guardarMeta()"
-                        class="rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white">
-                  Guardar Meta
-                </button>
-              </div>
-
-              <div class="lg:col-span-2 overflow-hidden rounded-2xl border border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-dark">
-                <div class="border-b border-gray-100 px-4 py-2.5 dark:border-gray-700">
-                  <h4 class="text-xs font-bold text-gray-800 dark:text-white">Talonarios Registrados ({{ talonarios().length }})</h4>
-                </div>
-                <div class="overflow-x-auto">
-                  <table class="min-w-full divide-y divide-gray-200 text-xs dark:divide-gray-700">
-                    <thead class="bg-gray-50 dark:bg-gray-800/60">
-                      <tr>
-                        <th class="px-3 py-2 text-left">Código / Serie</th>
-                        <th class="px-3 py-2 text-left">Tipo</th>
-                        <th class="px-3 py-2 text-left">Rango / Capacidad</th>
-                        <th class="px-3 py-2 text-left">Inicio / Corte real</th>
-                        <th class="px-3 py-2 text-right">Digitados / Anul. / Pend.</th>
-                        <th class="px-3 py-2 text-center">Estado</th>
-                        <th class="px-3 py-2 text-center">Acción</th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                      @for (tl of talonarios(); track tl.id) {
-                        <tr>
-                          <td class="px-3 py-2">
-                            <p class="font-mono font-semibold text-gray-800 dark:text-white">{{ tl.codigo_talonario }}</p>
-                            <p class="text-[11px] text-gray-500">Serie {{ tl.serie }} · Ámbito {{ tl.ambito_numeracion }}</p>
-                          </td>
-                          <td class="px-3 py-2 capitalize">{{ tl.tipo_pagador_objetivo }}</td>
-                          <td class="px-3 py-2">
-                            @if (tl.rango_desde !== null && tl.rango_hasta !== null) {
-                              <span>{{ tl.rango_desde }} – {{ tl.rango_hasta }} ({{ tl.capacidad_esperada ?? (tl.rango_hasta - tl.rango_desde + 1) }})</span>
-                            } @else {
-                              <span class="text-gray-400">Sin rango confirmado</span>
-                            }
-                          </td>
-                          <td class="px-3 py-2">
-                            <span>{{ tl.fecha_inicio_habilitada }}</span>
-                            <span class="text-gray-400"> → {{ tl.fecha_corte_real || 'Sin corte' }}</span>
-                          </td>
-                          <td class="px-3 py-2 text-right">
-                            {{ tl.total_registrados }} / {{ tl.total_anulados ?? 0 }} / {{ tl.total_pendientes_revision ?? 0 }}
-                          </td>
-                          <td class="px-3 py-2 text-center">
-                            <span class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
-                                  [class]="tl.activo ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-200 text-gray-600'">
-                              {{ tl.activo ? 'Activo' : 'Inactivo' }}
-                            </span>
-                          </td>
-                          <td class="px-3 py-2 text-center">
-                            <button type="button" (click)="editarTalonario(tl)"
-                                    class="rounded border border-blue-300 px-2 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-50">
-                              Editar
-                            </button>
-                          </td>
-                        </tr>
-                      } @empty {
-                        <tr><td colspan="7" class="py-4 text-center text-gray-400">No hay talonarios configurados.</td></tr>
-                      }
-                    </tbody>
-                  </table>
-                </div>
+          <div class="overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-dark">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 px-4 py-3 dark:border-gray-700">
+              <div>
+                <h4 class="text-xs font-bold text-gray-800 dark:text-white">
+                  Talonarios / Lotes Registrados ({{ talonariosFiltradosPanel().length }})
+                </h4>
+                <p class="text-[11px] text-gray-500 dark:text-gray-400">
+                  La capacidad teórica del rango no equivale a la meta confirmada ni a recibos emitidos.
+                </p>
               </div>
             </div>
-          }
+            <div class="overflow-x-auto">
+              <table class="min-w-full divide-y divide-gray-200 text-xs dark:divide-gray-700">
+                <thead class="bg-gray-50 dark:bg-gray-800/60">
+                  <tr>
+                    <th class="px-3 py-2 text-left">Talonario / Lote</th>
+                    <th class="px-3 py-2 text-left">Tipo</th>
+                    <th class="px-3 py-2 text-left">Rango de folios</th>
+                    <th class="px-3 py-2 text-right">Capacidad</th>
+                    <th class="px-3 py-2 text-right">Digitalizados</th>
+                    <th class="px-3 py-2 text-right">Pend. revisión</th>
+                    <th class="px-3 py-2 text-right">Anulados</th>
+                    <th class="px-3 py-2 text-center">Estado</th>
+                    @if (auth.esAdmin()) {
+                      <th class="px-3 py-2 text-center">Acción</th>
+                    }
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
+                  @for (tl of talonariosFiltradosPanel(); track tl.id) {
+                    <tr>
+                      <td class="px-3 py-2">
+                        <p class="font-semibold text-gray-800 dark:text-white">{{ nombreAmigableTalonario(tl) }}</p>
+                        <p class="font-mono text-[10px] text-gray-500">{{ tl.codigo_talonario }} · Serie {{ tl.serie }} · Ámbito {{ tl.ambito_numeracion }}</p>
+                      </td>
+                      <td class="px-3 py-2">{{ etiquetaTipo(tl.tipo_pagador_objetivo) }}</td>
+                      <td class="px-3 py-2 font-mono">
+                        {{ rangoFormateadoTalonario(tl) ?? 'Sin rango' }}
+                      </td>
+                      <td class="px-3 py-2 text-right font-mono">
+                        @if (tl.rango_desde !== null && tl.rango_hasta !== null) {
+                          {{ tl.capacidad_esperada ?? (tl.rango_hasta - tl.rango_desde + 1) }}
+                        } @else {
+                          <span class="text-gray-400">—</span>
+                        }
+                      </td>
+                      <td class="px-3 py-2 text-right font-semibold">{{ tl.total_registrados }}</td>
+                      <td class="px-3 py-2 text-right text-sky-700 dark:text-sky-300">{{ tl.total_pendientes_revision ?? 0 }}</td>
+                      <td class="px-3 py-2 text-right text-red-600 dark:text-red-400">{{ tl.total_anulados ?? 0 }}</td>
+                      <td class="px-3 py-2 text-center">
+                        <span class="rounded-full px-2 py-0.5 text-[10px] font-semibold"
+                              [class]="tl.activo ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-200' : 'bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-300'">
+                          {{ tl.activo ? 'Activo' : 'Inactivo' }}
+                        </span>
+                      </td>
+                      @if (auth.esAdmin()) {
+                        <td class="px-3 py-2 text-center">
+                          <button type="button" (click)="editarTalonario(tl)"
+                                  class="rounded border border-brand-500 px-2.5 py-0.5 text-[11px] font-semibold text-brand-700 hover:bg-brand-50 dark:text-brand-300">
+                            Editar
+                          </button>
+                        </td>
+                      }
+                    </tr>
+                  } @empty {
+                    <tr>
+                      <td [attr.colspan]="auth.esAdmin() ? 9 : 8" class="py-5 text-center text-gray-400">
+                        No hay talonarios que coincidan con los filtros actuales.
+                      </td>
+                    </tr>
+                  }
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       }
 
@@ -888,28 +935,41 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
         </div>
       }
 
-      <!-- MODAL DETALLE, EDICIÓN Y REVISIÓN (UX-001) -->
+      <!-- MODAL DETALLE, EDICIÓN Y REVISIÓN (UX-002.03: z-[100000] sobre app-header z-99999 + 3 regiones fijas) -->
       @if (detalleActual(); as det) {
-        <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 overscroll-contain"
+        <div class="fixed inset-0 z-[100000] flex items-center justify-center overflow-hidden bg-black/55 p-3 overscroll-contain sm:p-6"
              (keydown)="onModalKeydown($event)">
           <div id="modal-rh-contenedor" tabindex="-1"
-               class="max-h-[92vh] w-full max-w-4xl space-y-4 overflow-y-auto overscroll-contain rounded-2xl bg-white p-5 shadow-xl outline-none dark:bg-gray-dark"
+               class="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-4xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl outline-none dark:bg-gray-dark sm:max-h-[calc(100dvh-3rem)]"
                role="dialog" aria-modal="true" aria-labelledby="modal-rh-titulo">
-            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 pb-3 dark:border-gray-700">
-              <div>
-                <p class="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+            <!-- Región 1: Encabezado fijo dentro del modal -->
+            <div id="modal-rh-header" class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-gray-200 bg-white px-5 py-3.5 dark:border-gray-700 dark:bg-gray-dark">
+              <div class="min-w-0">
+                <p class="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
                   COPIA DE REGISTRO HISTÓRICO — NO ES RECIBO DIGITAL
                 </p>
-                <h3 id="modal-rh-titulo" class="text-base font-bold text-gray-800 dark:text-white">
-                  {{ det.cabecera.serie_fisica }}-{{ det.cabecera.numero_fisico }} · {{ det.cabecera.pagador_nombre }}
-                </h3>
+                <div class="flex flex-wrap items-center gap-2">
+                  <h3 id="modal-rh-titulo" class="text-base font-bold text-gray-800 dark:text-white">
+                    {{ det.cabecera.serie_fisica }}-{{ det.cabecera.numero_fisico }} · {{ det.cabecera.pagador_nombre }}
+                  </h3>
+                  <span class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
+                        [class]="badgeClaseEstado(det.cabecera)"
+                        [title]="'Código técnico: ' + det.cabecera.estado">
+                    {{ etiquetaEstado(det.cabecera) }}
+                  </span>
+                </div>
+                <p class="mt-0.5 text-[11px] text-gray-500 dark:text-gray-400">
+                  Fecha: <strong>{{ det.cabecera.fecha_recibo }}</strong> ·
+                  {{ det.cabecera.regularizacion_tarjetas ? 'Importe documental' : 'Total' }}:
+                  <strong class="font-mono">S/ {{ (det.cabecera.regularizacion_tarjetas?.importe_documental ?? det.cabecera.total_general) | number:'1.2-2' }}</strong>
+                  @if (pendientesRestantesEnPagina() > 0 && auth.esAdmin()) {
+                    <span class="ml-2 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-semibold text-sky-800 dark:bg-sky-900/40 dark:text-sky-200">
+                      {{ pendientesRestantesEnPagina() }} pendiente(s) en pág.
+                    </span>
+                  }
+                </p>
               </div>
               <div class="flex flex-wrap items-center gap-2">
-                @if (pendientesRestantesEnPagina() > 0 && auth.esAdmin()) {
-                  <span class="rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-semibold text-sky-800 dark:bg-sky-900/40 dark:text-sky-200">
-                    {{ pendientesRestantesEnPagina() }} pendiente(s) en pág.
-                  </span>
-                }
                 @if (puedeEditarDetalle(det.cabecera)) {
                   <button type="button" (click)="iniciarEdicionDetalle()"
                           [disabled]="revEnvioBloqueado()"
@@ -923,11 +983,21 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                 </button>
                 <button type="button" (click)="cerrarModalDetalle()"
                         [disabled]="revEstadoEnvio() === 'procesando' || guardando()"
-                        class="rounded-lg border border-gray-300 px-3 py-1.5 text-xs disabled:opacity-50 dark:border-gray-600 dark:text-gray-200">
-                  Cerrar
+                        aria-label="Cerrar ventana"
+                        class="rounded-lg border border-gray-300 px-2.5 py-1.5 text-xs font-semibold hover:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-800">
+                  ✕
                 </button>
               </div>
             </div>
+
+            <!-- Región 2: Contenido central desplazable -->
+            <div id="modal-rh-body" class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4">
+              @if (det.cabecera.saldo_inicial_cubierto) {
+                <div class="rounded-xl border border-indigo-300 bg-indigo-50 px-4 py-2.5 text-xs text-indigo-900 dark:border-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-200">
+                  <strong>Estado histórico preservado:</strong> este documento fue clasificado previamente como
+                  <em>Cubierto por saldo inicial o apertura</em>. Se muestra su estado actual sin reclasificarlo automáticamente.
+                </div>
+              }
 
             <!-- Banners de error, estado y confirmación DENTRO del modal (UX-HIST-002 / UX-HIST-003) -->
             @if (modalError()) {
@@ -1118,20 +1188,20 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                   }
                 </div>
 
-                <!-- 1. Selección visual del resultado (UX-HIST-001) -->
+                <!-- 1. Selección visual del resultado (UX-002.01: 2 columnas equilibradas) -->
                 <div id="rev-opcion" tabindex="-1" class="space-y-2">
                   <div class="text-[11px] font-semibold text-gray-700 dark:text-gray-200">1. Resultado de la revisión *</div>
                   @if (!det.cabecera.regularizacion_tarjetas) {
-                    <div class="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       @for (op of opcionesRevisionPrincipales(); track op.id) {
                         <button type="button"
                                 (click)="seleccionarOpcionRevision(op.id)"
                                 [disabled]="revEnvioBloqueado()"
                                 [class]="revOpcion() === op.id
-                                  ? 'rounded-xl border-2 border-brand-600 bg-brand-50 p-2.5 text-left transition dark:bg-brand-900/30'
-                                  : 'rounded-xl border border-gray-300 bg-white p-2.5 text-left transition hover:border-brand-400 dark:border-gray-600 dark:bg-gray-800'">
+                                  ? 'rounded-xl border-2 border-brand-600 bg-brand-50 p-3 text-left transition dark:bg-brand-900/30'
+                                  : 'rounded-xl border border-gray-300 bg-white p-3 text-left transition hover:border-brand-400 dark:border-gray-600 dark:bg-gray-800'">
                           <div class="text-xs font-bold text-gray-800 dark:text-white">{{ op.titulo }}</div>
-                          <div class="mt-0.5 text-[11px] text-gray-500 dark:text-gray-400">{{ op.descripcion }}</div>
+                          <div class="mt-0.5 text-[11px] text-gray-600 dark:text-gray-300">{{ op.descripcion }}</div>
                         </button>
                       }
                     </div>
@@ -1312,17 +1382,8 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                   }
                 </div>
 
-                <div class="flex flex-wrap items-center justify-end gap-2 pt-1">
-                  <button type="button" (click)="aplicarRevision(false)"
-                          [disabled]="revEnvioBloqueado()"
-                          class="rounded-lg border border-brand-600 px-3.5 py-2 text-xs font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:text-brand-300 dark:hover:bg-brand-900/30">
-                    {{ revEstadoEnvio() === 'procesando' ? 'Procesando…' : 'Confirmar revisión' }}
-                  </button>
-                  <button type="button" (click)="aplicarRevision(true)"
-                          [disabled]="revEnvioBloqueado()"
-                          class="rounded-lg bg-brand-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50">
-                    {{ revEstadoEnvio() === 'procesando' ? 'Procesando…' : 'Confirmar y siguiente pendiente' }}
-                  </button>
+                <div class="flex flex-wrap items-center justify-end gap-2 pt-1 text-[11px] text-gray-500 dark:text-gray-400">
+                  Los botones de confirmación permanecen siempre visibles en el pie de esta ventana.
                 </div>
               </div>
             }
@@ -1343,6 +1404,277 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
                   }
                 </div>
               }
+            </div>
+            </div>
+
+            <!-- Región 3: Pie fijo dentro del modal (UX-002.03) -->
+            <div id="modal-rh-footer" class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-gray-200 bg-gray-50 px-5 py-3 dark:border-gray-700 dark:bg-gray-900/70">
+              <button type="button" (click)="cerrarModalDetalle()"
+                      [disabled]="revEstadoEnvio() === 'procesando' || guardando()"
+                      class="rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">
+                Cerrar
+              </button>
+              <div class="flex flex-wrap items-center gap-2">
+                @if (revEstadoEnvio() === 'incierto') {
+                  <button type="button" (click)="verificarEstadoPersistidoRevision()"
+                          [disabled]="verificandoPersistencia()"
+                          class="rounded-lg bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50">
+                    {{ verificandoPersistencia() ? 'Verificando…' : 'Verificar resultado nuevamente' }}
+                  </button>
+                  <button type="button" (click)="salirConResultadoIncierto()"
+                          [disabled]="verificandoPersistencia()"
+                          class="rounded-lg border border-amber-800 bg-white px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50 dark:bg-gray-800 dark:text-amber-100">
+                    Salir sin reenviar
+                  </button>
+                } @else if (auth.esAdmin() && !modoEdicionDetalle() && (!det.cabecera.regularizacion_tarjetas || regularizacionHabilitada())) {
+                  <button type="button" (click)="aplicarRevision(false)"
+                          [disabled]="revEnvioBloqueado()"
+                          class="rounded-lg border border-brand-600 bg-white px-3.5 py-2 text-xs font-semibold text-brand-700 hover:bg-brand-50 disabled:opacity-50 dark:bg-gray-800 dark:text-brand-300">
+                    {{ revEstadoEnvio() === 'procesando' ? 'Procesando…' : 'Confirmar revisión' }}
+                  </button>
+                  <button type="button" (click)="aplicarRevision(true)"
+                          [disabled]="revEnvioBloqueado()"
+                          class="rounded-lg bg-brand-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50">
+                    {{ revEstadoEnvio() === 'procesando' ? 'Procesando…' : 'Confirmar y siguiente pendiente' }}
+                  </button>
+                }
+              </div>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- MODAL NUEVO / EDITAR TALONARIO SIMPLIFICADO (UX-002.05 / 06 / 07) -->
+      @if (modalTalonarioAbierto()) {
+        <div class="fixed inset-0 z-[100000] flex items-center justify-center overflow-hidden bg-black/55 p-3 overscroll-contain sm:p-6"
+             (keydown.escape)="cerrarModalTalonario()">
+          <div class="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl outline-none dark:bg-gray-dark sm:max-h-[calc(100dvh-3rem)]"
+               role="dialog" aria-modal="true" aria-labelledby="modal-tal-titulo">
+            <div class="flex shrink-0 items-center justify-between border-b border-gray-200 px-5 py-3.5 dark:border-gray-700">
+              <div>
+                <h3 id="modal-tal-titulo" class="text-base font-bold text-gray-800 dark:text-white">
+                  {{ editandoTalonarioId() ? 'Editar talonario registrado' : 'Nuevo talonario físico' }}
+                </h3>
+                <p class="text-[11px] text-gray-500 dark:text-gray-400">
+                  {{ editandoTalonarioId() ? 'Se conservan el código, la serie y las fechas almacenadas salvo que las modifique en Configuración avanzada.' : 'Complete los 5 datos principales. Los identificadores internos se generan automáticamente.' }}
+                </p>
+              </div>
+              <button type="button" (click)="cerrarModalTalonario()" [disabled]="guardandoTalonario()" aria-label="Cerrar ventana"
+                      class="rounded-lg border border-gray-300 px-2.5 py-1 text-xs font-semibold hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200">
+                ✕
+              </button>
+            </div>
+
+            <div class="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4 text-xs">
+              @if (talonarioErrorModal()) {
+                <div role="alert" aria-live="assertive"
+                     class="rounded-xl border border-red-300 bg-red-50 px-4 py-2.5 font-medium text-red-800 dark:border-red-700 dark:bg-red-900/40 dark:text-red-200">
+                  {{ talonarioErrorModal() }}
+                </div>
+              }
+
+              <!-- 5 campos principales -->
+              <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label for="tal-mes" class="mb-1 block font-semibold text-gray-700 dark:text-gray-200">1. Mes *</label>
+                  <select id="tal-mes"
+                          class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                          [value]="talMes()" (change)="talMes.set(asNumberOrZero($event) || 1)">
+                    @for (m of mesesAuditoria; track m.numero) {
+                      <option [value]="m.numero">{{ m.nombre }}</option>
+                    }
+                  </select>
+                </div>
+                <div>
+                  <label for="tal-anio" class="mb-1 block font-semibold text-gray-700 dark:text-gray-200">2. Año *</label>
+                  <input id="tal-anio" type="number" min="2020" max="2035"
+                         class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                         [value]="talAnio()" (input)="talAnio.set(asNumberOrZero($event) || 2026)"/>
+                </div>
+                <div class="sm:col-span-2">
+                  <label for="tal-tipo" class="mb-1 block font-semibold text-gray-700 dark:text-gray-200">3. Tipo de talonario *</label>
+                  <select id="tal-tipo"
+                          class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                          [value]="nuevoTalTipo()" (change)="cambiarTipoTalonarioModal(asValue($event))">
+                    @for (tp of tiposTalonarioSimplificado; track tp.valor) {
+                      <option [value]="tp.valor">{{ tp.etiqueta }}</option>
+                    }
+                    @if (nuevoTalTipo() === 'tercero') {
+                      <option value="tercero">Terceros (existente)</option>
+                    }
+                  </select>
+                </div>
+                <div>
+                  <label for="tal-desde" class="mb-1 block font-semibold text-gray-700 dark:text-gray-200">4. Primer número de recibo *</label>
+                  <input id="tal-desde" type="text" inputmode="numeric" placeholder="Ej. 030260"
+                         class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 font-mono dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                         [value]="talDesdeTexto()" (input)="talDesdeTexto.set(asValue($event))"/>
+                </div>
+                <div>
+                  <label for="tal-hasta" class="mb-1 block font-semibold text-gray-700 dark:text-gray-200">5. Último número de recibo *</label>
+                  <input id="tal-hasta" type="text" inputmode="numeric" placeholder="Ej. 030402"
+                         class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 font-mono dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                         [value]="talHastaTexto()" (input)="talHastaTexto.set(asValue($event))"/>
+                </div>
+              </div>
+
+              <!-- Tarjeta de resumen en vivo -->
+              <div class="rounded-xl border border-brand-200 bg-brand-50/60 p-3.5 dark:border-brand-800 dark:bg-brand-900/20">
+                <div class="text-[11px] font-bold uppercase tracking-wide text-brand-700 dark:text-brand-300">Resumen del talonario</div>
+                <div class="mt-2 grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                  <div>
+                    <span class="block text-[10px] text-gray-500">Nombre visible</span>
+                    <strong class="text-gray-800 dark:text-white">{{ resumenTalonarioModal().nombreVisible }}</strong>
+                  </div>
+                  <div>
+                    <span class="block text-[10px] text-gray-500">Código interno</span>
+                    <strong class="font-mono text-gray-800 dark:text-white">{{ resumenTalonarioModal().codigoSugerido }}</strong>
+                  </div>
+                  <div>
+                    <span class="block text-[10px] text-gray-500">Rango</span>
+                    <strong class="font-mono text-gray-800 dark:text-white">{{ resumenTalonarioModal().rangoFormateado ?? 'Por completar' }}</strong>
+                  </div>
+                  <div>
+                    <span class="block text-[10px] text-gray-500">Capacidad teórica</span>
+                    <strong class="text-gray-800 dark:text-white">
+                      {{ resumenTalonarioModal().capacidadRango !== null ? resumenTalonarioModal().capacidadRango + ' folios' : '—' }}
+                    </strong>
+                  </div>
+                </div>
+                <p class="mt-2 text-[10px] text-gray-600 dark:text-gray-300">
+                  Nota: la capacidad teórica del rango no acredita recibos efectivamente emitidos ni reemplaza la meta confirmada.
+                </p>
+              </div>
+
+              <!-- Sección colapsable Configuración avanzada -->
+              <div class="rounded-xl border border-gray-200 dark:border-gray-700">
+                <button type="button" (click)="talAvanzadaAbierta.set(!talAvanzadaAbierta())"
+                        class="flex w-full items-center justify-between px-4 py-2.5 text-left font-semibold text-gray-700 hover:bg-gray-50 dark:text-gray-200 dark:hover:bg-gray-800">
+                  <span>Configuración avanzada</span>
+                  <span class="text-[11px] text-gray-500">{{ talAvanzadaAbierta() ? 'Ocultar ▲' : 'Mostrar ▼' }}</span>
+                </button>
+                @if (talAvanzadaAbierta()) {
+                  <div class="grid grid-cols-1 gap-3 border-t border-gray-200 p-4 sm:grid-cols-2 dark:border-gray-700">
+                    <div>
+                      <label for="tal-codigo" class="mb-1 block text-[11px] text-gray-500">Código interno</label>
+                      <input id="tal-codigo" type="text"
+                             class="h-8 w-full rounded border border-gray-300 px-2 font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                             [value]="nuevoTalCodigo()" (input)="nuevoTalCodigo.set(asValue($event))"/>
+                    </div>
+                    <div>
+                      <label for="tal-serie" class="mb-1 block text-[11px] text-gray-500">Serie interna</label>
+                      <input id="tal-serie" type="text"
+                             class="h-8 w-full rounded border border-gray-300 px-2 font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                             [value]="nuevoTalSerie()" (input)="nuevoTalSerie.set(asValue($event))"/>
+                    </div>
+                    <div>
+                      <label for="tal-ambito" class="mb-1 block text-[11px] text-gray-500">Ámbito / Libro</label>
+                      <input id="tal-ambito" type="text"
+                             class="h-8 w-full rounded border border-gray-300 px-2 font-mono text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                             [value]="nuevoTalAmbito()" (input)="nuevoTalAmbito.set(asValue($event))"/>
+                    </div>
+                    <div class="flex items-end pb-1">
+                      <label class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-200">
+                        <input type="checkbox" [checked]="nuevoTalActivo()" (change)="nuevoTalActivo.set(asChecked($event))"/>
+                        Talonario activo
+                      </label>
+                    </div>
+                    <div>
+                      <label for="tal-inicio" class="mb-1 block text-[11px] text-gray-500">Inicio autorizado de emisión</label>
+                      <input id="tal-inicio" type="date"
+                             class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                             [value]="nuevoTalInicio()" (input)="nuevoTalInicio.set(asValue($event))"/>
+                    </div>
+                    <div>
+                      <label for="tal-corte" class="mb-1 block text-[11px] text-gray-500">Corte real de emisión (opcional, no inventar)</label>
+                      <input id="tal-corte" type="date"
+                             class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                             [value]="nuevoTalCorte()" (input)="nuevoTalCorte.set(asValue($event))"/>
+                    </div>
+                    <div class="sm:col-span-2">
+                      <label for="tal-obs" class="mb-1 block text-[11px] text-gray-500">Observaciones (opcional)</label>
+                      <input id="tal-obs" type="text" placeholder="Notas internas del lote físico…"
+                             class="h-8 w-full rounded border border-gray-300 px-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                             [value]="nuevoTalObservacion()" (input)="nuevoTalObservacion.set(asValue($event))"/>
+                    </div>
+                  </div>
+                }
+              </div>
+            </div>
+
+            <div class="flex shrink-0 items-center justify-end gap-2 border-t border-gray-200 bg-gray-50 px-5 py-3 dark:border-gray-700 dark:bg-gray-900/70">
+              <button type="button" (click)="cerrarModalTalonario()" [disabled]="guardandoTalonario()"
+                      class="rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">
+                Cancelar
+              </button>
+              <button type="button" (click)="crearTalonario()" [disabled]="guardandoTalonario()"
+                      class="rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50">
+                {{ guardandoTalonario() ? 'Guardando…' : (editandoTalonarioId() ? 'Actualizar talonario' : 'Guardar talonario') }}
+              </button>
+            </div>
+          </div>
+        </div>
+      }
+
+      <!-- MODAL CONFIGURAR META DE AVANCE (UX-002.09) -->
+      @if (modalMetaAbierto()) {
+        <div class="fixed inset-0 z-[100000] flex items-center justify-center overflow-hidden bg-black/55 p-3 overscroll-contain sm:p-6"
+             (keydown.escape)="cerrarModalMeta()">
+          <div class="flex max-h-[calc(100dvh-1.5rem)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl outline-none dark:bg-gray-dark sm:max-h-[calc(100dvh-3rem)]"
+               role="dialog" aria-modal="true" aria-labelledby="modal-meta-titulo">
+            <div class="flex shrink-0 items-center justify-between border-b border-gray-200 px-5 py-3.5 dark:border-gray-700">
+              <div>
+                <h3 id="modal-meta-titulo" class="text-base font-bold text-gray-800 dark:text-white">Confirmar meta de avance</h3>
+                <p class="text-[11px] text-gray-500 dark:text-gray-400">
+                  Ejercicio {{ panelAnio() }} · {{ panelMesMeta() ? nombreMes(panelMesMeta()!) : 'Anual' }}
+                  @if (panelTalonarioId()) { · Talonario #{{ panelTalonarioId() }} }
+                </p>
+              </div>
+              <button type="button" (click)="cerrarModalMeta()" [disabled]="guardandoMeta()" aria-label="Cerrar ventana"
+                      class="rounded-lg border border-gray-300 px-2.5 py-1 text-xs font-semibold hover:bg-gray-100 dark:border-gray-600 dark:text-gray-200">
+                ✕
+              </button>
+            </div>
+
+            <div class="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain px-5 py-4 text-xs">
+              @if (metaErrorModal()) {
+                <div role="alert" aria-live="assertive"
+                     class="rounded-xl border border-red-300 bg-red-50 px-4 py-2.5 font-medium text-red-800 dark:border-red-700 dark:bg-red-900/40 dark:text-red-200">
+                  {{ metaErrorModal() }}
+                </div>
+              }
+              <p class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+                La meta debe ser confirmada manualmente con evidencia o fuente física. No se genera automáticamente a partir del rango numérico del talonario.
+              </p>
+              <div>
+                <label for="meta-cantidad" class="mb-1 block font-semibold text-gray-700 dark:text-gray-200">Cantidad esperada confirmada *</label>
+                <input id="meta-cantidad" type="number" min="1"
+                       class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                       [value]="metaCantidad()" (input)="metaCantidad.set(asNumberOrZero($event))"/>
+              </div>
+              <div>
+                <label for="meta-cierre" class="mb-1 block font-semibold text-gray-700 dark:text-gray-200">Monto de cierre de referencia (opcional)</label>
+                <input id="meta-cierre" type="number" step="0.01"
+                       class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                       [value]="metaCierre() ?? ''" (input)="metaCierre.set(asNumberOrNull($event))"/>
+              </div>
+              <div>
+                <label for="meta-fuente" class="mb-1 block font-semibold text-gray-700 dark:text-gray-200">Fuente de confirmación *</label>
+                <input id="meta-fuente" type="text" placeholder="Ej. Conteo físico de talonarios archivados"
+                       class="h-9 w-full rounded-lg border border-gray-300 bg-gray-50 px-2.5 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                       [value]="metaFuente()" (input)="metaFuente.set(asValue($event))"/>
+              </div>
+            </div>
+
+            <div class="flex shrink-0 items-center justify-end gap-2 border-t border-gray-200 bg-gray-50 px-5 py-3 dark:border-gray-700 dark:bg-gray-900/70">
+              <button type="button" (click)="cerrarModalMeta()" [disabled]="guardandoMeta()"
+                      class="rounded-lg border border-gray-300 bg-white px-3.5 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-100 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">
+                Cancelar
+              </button>
+              <button type="button" (click)="guardarMeta()" [disabled]="guardandoMeta()"
+                      class="rounded-lg bg-brand-600 px-4 py-2 text-xs font-semibold text-white hover:bg-brand-700 disabled:opacity-50">
+                {{ guardandoMeta() ? 'Guardando…' : 'Guardar meta' }}
+              </button>
             </div>
           </div>
         </div>
@@ -1411,6 +1743,9 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly pageSize = 50;
   readonly paginaActual = signal(0);
   readonly totalRecibos = signal(0);
+  readonly filtroAnio = signal(2026);
+  readonly filtroMes = signal<number | null>(null);
+  readonly filtroTipoPagador = signal('');
   readonly filtroDesde = signal('2026-01-01');
   readonly filtroHasta = signal('2026-12-31');
   readonly filtroTalonarioId = signal<number | null>(null);
@@ -1519,15 +1854,28 @@ export class RecibosHistoricosComponent implements OnInit {
     ).length;
   });
 
-  // Panel de avance y configuración
+  // Panel de avance y configuración (UX-002.05 a UX-002.09)
+  readonly mesesAuditoria = MESES_AUDITORIA;
+  readonly tiposTalonarioSimplificado = TIPOS_TALONARIO_SIMPLIFICADO;
+  readonly panelAnio = signal(2026);
   readonly panelModoFecha = signal<'original' | 'digitacion'>('original');
+  readonly panelTipoPagador = signal('');
   readonly panelTalonarioId = signal<number | null>(null);
   readonly panelMesMeta = signal<number | null>(null);
   readonly panel = signal<PanelAvanceResponse | null>(null);
+
+  readonly modalTalonarioAbierto = signal(false);
+  readonly talAvanzadaAbierta = signal(false);
+  readonly guardandoTalonario = signal(false);
+  readonly talonarioErrorModal = signal<string | null>(null);
+  readonly talMes = signal(1);
+  readonly talAnio = signal(2026);
+  readonly talDesdeTexto = signal('');
+  readonly talHastaTexto = signal('');
   readonly nuevoTalCodigo = signal('');
   readonly nuevoTalSerie = signal('');
   readonly nuevoTalAmbito = signal('2026');
-  readonly nuevoTalTipo = signal('mixto');
+  readonly nuevoTalTipo = signal('socio');
   readonly nuevoTalInicio = signal('2026-01-01');
   readonly nuevoTalCorte = signal('');
   readonly nuevoTalDesde = signal<number | null>(null);
@@ -1536,9 +1884,38 @@ export class RecibosHistoricosComponent implements OnInit {
   readonly nuevoTalObservacion = signal('');
   readonly nuevoTalOperadorId = signal<string | null>(null);
   readonly editandoTalonarioId = signal<number | null>(null);
+
+  readonly modalMetaAbierto = signal(false);
+  readonly guardandoMeta = signal(false);
+  readonly metaErrorModal = signal<string | null>(null);
   readonly metaCantidad = signal(100);
   readonly metaCierre = signal<number | null>(null);
   readonly metaFuente = signal('');
+
+  readonly talonariosFiltradosPanel = computed(() => {
+    const tipo = this.panelTipoPagador().trim().toLowerCase();
+    const lista = this.talonarios();
+    if (!tipo) return lista;
+    return lista.filter(t => t.tipo_pagador_objetivo === tipo || t.tipo_pagador_objetivo === 'mixto');
+  });
+
+  readonly resumenTalonarioModal = computed(() => {
+    const editId = this.editandoTalonarioId();
+    const otrosCodigos = this.talonarios()
+      .filter(t => t.id !== editId)
+      .map(t => t.codigo_talonario);
+    return construirResumenTalonario({
+      tipo: this.nuevoTalTipo(),
+      mes: this.talMes(),
+      anio: this.talAnio(),
+      folioDesdeTexto: this.talDesdeTexto(),
+      folioHastaTexto: this.talHastaTexto(),
+      codigosExistentes: otrosCodigos,
+      codigoPersonalizado: this.nuevoTalCodigo(),
+      seriePersonalizada: this.nuevoTalSerie(),
+      ambitoPersonalizado: this.nuevoTalAmbito(),
+    });
+  });
 
   // Reporte
   readonly repDesde = signal('2026-01-01');
@@ -1742,6 +2119,21 @@ export class RecibosHistoricosComponent implements OnInit {
     }
   }
 
+  cambiarFiltroAnio(anio: number | null): void {
+    const a = anio && anio >= 2020 && anio <= 2035 ? anio : 2026;
+    this.filtroAnio.set(a);
+    const r = calcularRangoFechasMes(a, this.filtroMes());
+    this.filtroDesde.set(r.desde);
+    this.filtroHasta.set(r.hasta);
+  }
+
+  cambiarFiltroMes(mes: number | null): void {
+    this.filtroMes.set(mes);
+    const r = calcularRangoFechasMes(this.filtroAnio(), mes);
+    this.filtroDesde.set(r.desde);
+    this.filtroHasta.set(r.hasta);
+  }
+
   async buscarRecibos(resetPagina = false): Promise<void> {
     this.errorGlobal.set(null);
     if (resetPagina) this.paginaActual.set(0);
@@ -1751,6 +2143,7 @@ export class RecibosHistoricosComponent implements OnInit {
         fecha_hasta: this.filtroHasta(),
         talonario_id: this.filtroTalonarioId(),
         estado: this.filtroEstado(),
+        tipo_pagador: this.filtroTipoPagador() || null,
         metodo_pago: this.filtroMetodo(),
         texto: this.filtroTexto(),
         limit: this.pageSize,
@@ -1929,6 +2322,8 @@ export class RecibosHistoricosComponent implements OnInit {
 
   seleccionarOpcionRevision(opcion: ResultadoRevisionOpcion): void {
     if (this.revEnvioBloqueado()) return;
+    const esReg = Boolean(this.detalleActual()?.cabecera.regularizacion_tarjetas);
+    if (!esOpcionRevisionHabilitadaEnUI(opcion, esReg)) return;
     this.aplicarOpcionInterna(opcion);
     this.revErroresCampos.set({});
     this.modalError.set(null);
@@ -2130,6 +2525,7 @@ export class RecibosHistoricosComponent implements OnInit {
       observacionesAdicionales: this.revObservacionesAdicionales(),
       evidenciaGenerada: generado.evidencia,
       motivoGenerado: generado.motivo,
+      bloquearOpcionesOcultas: true,
     });
 
     if (!validacion.valido) {
@@ -2319,16 +2715,16 @@ export class RecibosHistoricosComponent implements OnInit {
   async cargarPanelAvance(): Promise<void> {
     this.errorGlobal.set(null);
     try {
+      const anio = this.panelAnio() || 2026;
       const mes = this.panelMesMeta();
-      const desde = mes ? `2026-${String(mes).padStart(2, '0')}-01` : '2026-01-01';
-      const ultimoDia = mes ? new Date(2026, mes, 0).getDate() : 31;
-      const hasta = mes ? `2026-${String(mes).padStart(2, '0')}-${String(ultimoDia).padStart(2, '0')}` : '2026-12-31';
+      const { desde, hasta } = calcularRangoFechasMes(anio, mes);
       const p = await this.svc.obtenerPanelAvance({
         fecha_desde: this.panelModoFecha() === 'original' ? desde : null,
         fecha_hasta: this.panelModoFecha() === 'original' ? hasta : null,
         modo_fecha: this.panelModoFecha(),
         talonario_id: this.panelTalonarioId(),
-        anio_meta: 2026,
+        tipo_pagador: this.panelTipoPagador() || null,
+        anio_meta: anio,
         mes_meta: mes,
       });
       this.panel.set(p);
@@ -2337,8 +2733,59 @@ export class RecibosHistoricosComponent implements OnInit {
     }
   }
 
+  nombreMes(num: number): string {
+    return MESES_AUDITORIA.find(m => m.numero === num)?.nombre ?? `Mes ${num}`;
+  }
+
+  etiquetaTipo(tipo: string): string {
+    return etiquetaTipoTalonario(tipo);
+  }
+
+  nombreAmigableTalonario(t: TalonarioHistorico): string {
+    return formatearNombreTalonarioAmigable(t);
+  }
+
+  rangoFormateadoTalonario(t: TalonarioHistorico): string | null {
+    return formatearRangoFolios(t.rango_desde, t.rango_hasta);
+  }
+
+  abrirModalNuevoTalonario(): void {
+    this.cancelarEdicionTalonario();
+    this.talonarioErrorModal.set(null);
+    this.talAvanzadaAbierta.set(false);
+    this.talMes.set(this.panelMesMeta() ?? 1);
+    this.talAnio.set(this.panelAnio() || 2026);
+    this.nuevoTalTipo.set('socio');
+    this.nuevoTalAmbito.set(derivarAmbitoInterno(this.talAnio()));
+    this.modalTalonarioAbierto.set(true);
+  }
+
+  cerrarModalTalonario(): void {
+    if (this.guardandoTalonario()) return;
+    this.modalTalonarioAbierto.set(false);
+    this.talonarioErrorModal.set(null);
+  }
+
+  cambiarTipoTalonarioModal(tipo: string): void {
+    this.nuevoTalTipo.set(tipo);
+    if (this.editandoTalonarioId() === null) {
+      // En creación, si el usuario no escribió un código/serie personalizados, quedan vacíos para derivarse en vivo
+      this.nuevoTalSerie.set('');
+      this.nuevoTalCodigo.set('');
+    }
+  }
+
   editarTalonario(t: TalonarioHistorico): void {
     this.editandoTalonarioId.set(t.id);
+    this.talonarioErrorModal.set(null);
+    this.talAvanzadaAbierta.set(false);
+    const mesInferido = inferirMesDeTalonario(t) ?? 1;
+    const anioNum = /^\d{4}$/.test(t.ambito_numeracion) ? Number(t.ambito_numeracion) : 2026;
+    this.talMes.set(mesInferido);
+    this.talAnio.set(anioNum);
+    this.talDesdeTexto.set(t.rango_desde !== null ? formatearNumeroFolio(t.rango_desde) : '');
+    this.talHastaTexto.set(t.rango_hasta !== null ? formatearNumeroFolio(t.rango_hasta) : '');
+    // UX-002.10: Conservar exactamente los identificadores y fechas almacenados
     this.nuevoTalCodigo.set(t.codigo_talonario);
     this.nuevoTalSerie.set(t.serie);
     this.nuevoTalAmbito.set(t.ambito_numeracion);
@@ -2350,14 +2797,21 @@ export class RecibosHistoricosComponent implements OnInit {
     this.nuevoTalActivo.set(t.activo);
     this.nuevoTalObservacion.set(t.observacion ?? '');
     this.nuevoTalOperadorId.set(t.operador_asignado_id ?? null);
+    this.modalTalonarioAbierto.set(true);
   }
 
   cancelarEdicionTalonario(): void {
     this.editandoTalonarioId.set(null);
+    this.talonarioErrorModal.set(null);
+    this.talAvanzadaAbierta.set(false);
+    this.talMes.set(1);
+    this.talAnio.set(2026);
+    this.talDesdeTexto.set('');
+    this.talHastaTexto.set('');
     this.nuevoTalCodigo.set('');
     this.nuevoTalSerie.set('');
     this.nuevoTalAmbito.set('2026');
-    this.nuevoTalTipo.set('mixto');
+    this.nuevoTalTipo.set('socio');
     this.nuevoTalInicio.set('2026-01-01');
     this.nuevoTalCorte.set('');
     this.nuevoTalDesde.set(null);
@@ -2368,46 +2822,114 @@ export class RecibosHistoricosComponent implements OnInit {
   }
 
   async crearTalonario(): Promise<void> {
+    if (this.guardandoTalonario()) return;
     this.errorGlobal.set(null);
+    this.talonarioErrorModal.set(null);
+
+    const resumen = this.resumenTalonarioModal();
+    const codigoFinal = this.editandoTalonarioId() !== null
+      ? (this.nuevoTalCodigo().trim().toUpperCase() || resumen.codigoSugerido)
+      : (this.nuevoTalCodigo().trim().toUpperCase() || resumen.codigoSugerido);
+    const serieFinal = this.editandoTalonarioId() !== null
+      ? (this.nuevoTalSerie().trim().toUpperCase() || derivarSerieInterna(this.nuevoTalTipo()))
+      : (this.nuevoTalSerie().trim().toUpperCase() || derivarSerieInterna(this.nuevoTalTipo()));
+    const ambitoFinal = this.editandoTalonarioId() !== null
+      ? (this.nuevoTalAmbito().trim().toUpperCase() || derivarAmbitoInterno(this.talAnio()))
+      : (this.nuevoTalAmbito().trim().toUpperCase() || derivarAmbitoInterno(this.talAnio()));
+
+    const validacion = validarFormularioTalonario({
+      editandoId: this.editandoTalonarioId(),
+      mes: this.talMes(),
+      anio: this.talAnio(),
+      tipo: this.nuevoTalTipo(),
+      folioDesdeTexto: this.talDesdeTexto(),
+      folioHastaTexto: this.talHastaTexto(),
+      codigoTalonario: codigoFinal,
+      serie: serieFinal,
+      ambito: ambitoFinal,
+      fechaInicio: this.nuevoTalInicio() || '2026-01-01',
+      fechaCorte: this.nuevoTalCorte() || '',
+      activo: this.nuevoTalActivo(),
+      talonariosExistentes: this.talonarios(),
+    });
+    if (!validacion.valido) {
+      this.talonarioErrorModal.set(validacion.primerMensajeError ?? 'Verifique los datos del talonario.');
+      return;
+    }
+
+    const desdeNorm = normalizarFolioInput(this.talDesdeTexto());
+    const hastaNorm = normalizarFolioInput(this.talHastaTexto());
+    const editando = this.editandoTalonarioId() !== null;
+
+    this.guardandoTalonario.set(true);
     try {
       await this.svc.guardarTalonario({
         id: this.editandoTalonarioId() ?? undefined,
-        codigo_talonario: this.nuevoTalCodigo(),
-        serie: this.nuevoTalSerie(),
-        ambito_numeracion: this.nuevoTalAmbito() || '2026',
+        codigo_talonario: codigoFinal,
+        serie: serieFinal,
+        ambito_numeracion: ambitoFinal,
         tipo_pagador_objetivo: this.nuevoTalTipo() || 'mixto',
         fecha_inicio_habilitada: this.nuevoTalInicio() || '2026-01-01',
         fecha_corte_real: this.nuevoTalCorte() || null,
-        rango_desde: this.nuevoTalDesde(),
-        rango_hasta: this.nuevoTalHasta(),
+        rango_desde: desdeNorm.numero,
+        rango_hasta: hastaNorm.numero,
         operador_asignado_id: this.nuevoTalOperadorId(),
         activo: this.nuevoTalActivo(),
         observacion: this.nuevoTalObservacion() || null,
       });
       this.talonarios.set(await this.svc.listarTalonarios());
-      this.mensajeOk.set(this.editandoTalonarioId() ? 'Talonario actualizado.' : 'Talonario guardado.');
+      this.mensajeOk.set(editando ? `Talonario ${codigoFinal} actualizado.` : `Talonario ${codigoFinal} creado.`);
+      this.modalTalonarioAbierto.set(false);
       this.cancelarEdicionTalonario();
+      await this.cargarPanelAvance();
     } catch (e) {
-      this.errorGlobal.set(e instanceof Error ? e.message : 'Error guardando talonario.');
+      this.talonarioErrorModal.set(e instanceof Error ? e.message : 'Error guardando talonario.');
+    } finally {
+      this.guardandoTalonario.set(false);
     }
   }
 
+  abrirModalMeta(): void {
+    this.metaErrorModal.set(null);
+    this.modalMetaAbierto.set(true);
+  }
+
+  cerrarModalMeta(): void {
+    if (this.guardandoMeta()) return;
+    this.modalMetaAbierto.set(false);
+    this.metaErrorModal.set(null);
+  }
+
   async guardarMeta(): Promise<void> {
+    if (this.guardandoMeta()) return;
     this.errorGlobal.set(null);
+    this.metaErrorModal.set(null);
+    if (!Number.isInteger(this.metaCantidad()) || this.metaCantidad() <= 0) {
+      this.metaErrorModal.set('Ingrese una cantidad esperada entera positiva.');
+      return;
+    }
+    if (this.metaFuente().trim().length < 3) {
+      this.metaErrorModal.set('Indique la fuente de confirmación (mínimo 3 caracteres).');
+      return;
+    }
+    this.guardandoMeta.set(true);
     try {
       await this.svc.guardarMetaAvance({
-        anio: 2026,
+        anio: this.panelAnio() || 2026,
         mes: this.panelMesMeta(),
         talonario_id: this.panelTalonarioId(),
         cantidad_esperada: this.metaCantidad(),
         monto_cierre_referencia: this.metaCierre(),
-        fuente_confirmacion: this.metaFuente(),
+        fuente_confirmacion: this.metaFuente().trim(),
         observacion: null,
       });
       await this.cargarPanelAvance();
       this.mensajeOk.set('Meta de avance confirmada.');
+      this.modalMetaAbierto.set(false);
     } catch (e) {
-      this.errorGlobal.set(e instanceof Error ? e.message : 'Error guardando meta.');
+      this.metaErrorModal.set(e instanceof Error ? e.message : 'Error guardando meta.');
+    } finally {
+      this.guardandoMeta.set(false);
     }
   }
 
