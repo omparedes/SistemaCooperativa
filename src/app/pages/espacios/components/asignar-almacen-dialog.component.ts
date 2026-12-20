@@ -2,7 +2,6 @@ import {
   Component, inject, input, OnInit, output, signal,
   ChangeDetectionStrategy
 } from '@angular/core';
-import { NgClass } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { EspaciosService, AsignarAlmacenParams } from '../espacios.service';
 import { SociosService } from '../../../core/services/socios.service';
@@ -17,7 +16,7 @@ interface PersonaOpcion {
 @Component({
   selector: 'app-asignar-almacen-dialog',
   standalone: true,
-  imports: [NgClass, FormsModule],
+  imports: [FormsModule],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
 <!-- Backdrop -->

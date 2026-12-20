@@ -26,11 +26,42 @@ export interface AppVersionMetadata {
 }
 
 export const APP_VERSION_DATA: AppVersionMetadata = {
-  versionActual: '2.5.0',
-  fechaActualizacion: 'Noviembre 2026',
+  versionActual: '2.6.0',
+  fechaActualizacion: 'Diciembre 2026',
   ambiente: 'Producción',
-  arquitectura: 'Angular 20 Standalone · Supabase PostgreSQL 15 · Tailwind CSS v4',
+  arquitectura: 'Angular 22 Standalone · Supabase PostgreSQL 17 · Tailwind CSS v4',
   historial: [
+    {
+      version: '2.6.0',
+      fecha: '20/12/2026',
+      titulo: 'Consolidación REL-001 (Candidato pendiente de liberación): FIN-001 a FIN-006 y limpieza H-07',
+      tipo: 'Menor',
+      resumenAdministrativo: [
+        'Candidato de consolidación técnica REL-001 (no publicado aún en producción) que agrupa la modernización a Angular 22 / PostgreSQL 17 y los módulos financieros FIN-001 a FIN-006.',
+        'La capacidad de numeración documental por ejercicio 2027 (FIN-006), el Fondo Santa Rosa (FIN-005) y la integración de tesorería (FIN-004.1) permanecen instalados en modo pasivo y deshabilitados por defecto.',
+        'La numeración operativa vigente continúa siendo el formato legado RIB-.',
+        'Limpieza de advertencias de compilación Angular (H-07) sin alterar flujos financieros ni reglas contables.'
+      ],
+      detallesTecnicos: [
+        {
+          categoria: 'Base de Datos (Supabase / PostgreSQL 17)',
+          items: [
+            'Migraciones 00101–00113 aplicadas en línea base productiva (00113 en instalación pasiva, FIN-006 deshabilitado por defecto).',
+            'FIN-004.1 en fase INSTALADO con 7 disparadores de integración deshabilitados; FIN-005 con escrituras suspendidas.',
+            'Sin modificaciones a migraciones publicadas (00001–00113) durante REL-001.'
+          ]
+        },
+        {
+          categoria: 'Frontend (Angular 22.3.0 & Limpieza H-07)',
+          items: [
+            'Actualización de metadatos de arquitectura a Angular 22 Standalone · Supabase PostgreSQL 17 · Tailwind CSS v4.',
+            'Retiro de importaciones NgClass no utilizadas en beneficios-reporte, transferir-puesto-dialog y asignar-almacen-dialog (advertencias NG8113).'
+          ]
+        }
+      ],
+      commits: ['3f6971d'],
+      migraciones: ['00113_fin006_numeracion_documental.sql']
+    },
     {
       version: '2.5.0',
       fecha: '02/11/2026',

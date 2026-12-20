@@ -2,7 +2,6 @@ import {
   Component, computed, inject, input, OnInit, output, signal,
   ChangeDetectionStrategy
 } from '@angular/core';
-import { NgClass } from '@angular/common';
 import { FormsModule } from '@angular/forms';
 import { PuestosService } from '../../../core/services/puestos.service';
 import { EspaciosService, TransferirPuestoParams } from '../espacios.service';
@@ -16,7 +15,7 @@ interface SocioOpcion {
 @Component({
   selector: 'app-transferir-puesto-dialog',
   standalone: true,
-  imports: [NgClass, FormsModule],
+  imports: [FormsModule],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
 <!-- Backdrop -->

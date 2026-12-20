@@ -5,9 +5,18 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/
 
 ---
 
-## [Sin publicar] — Cambios integrados en `main` posteriores a v2.5.0
+## [2.6.0] - Candidato REL-001 (Pendiente de liberación)
 
-> *Nota de versionado:* Esta sección recopila los hitos ya integrados en `main` (y validados en producción cuando aplica) después del tag `v2.5.0`, manteniéndose el identificador de versión visible en `2.5.0` hasta una futura decisión de publicación.
+> *Nota de versionado:* Candidato de consolidación técnica preparado en la rama `codex/rel-001-consolidacion-v2.6.0` sobre la línea base productiva `3f6971d`. **No publicado aún en producción.** Los módulos `FIN-004.1` (INSTALADO, 7 triggers deshabilitados), `FIN-005` (escrituras suspendidas) y `FIN-006` (deshabilitado por defecto) permanecen en modo pasivo; la operación vigente continúa en numeración legada `RIB-`.
+
+### Consolidación Técnica y Módulos Financieros (`FIN-001` a `FIN-006`)
+- **FIN-006 — Numeración documental y transición 2027 (Instalación pasiva, `00113`):** Esquema privado `fin006_privado`, validación preventiva y reserva atómica de correlativos (`reservar_correlativo_pago`), control de vigencia y cobertura, política única operativa `CONSERVAR_VINCULO`, y pantalla de configuración administrativa deshabilitada por defecto.
+- **FIN-005 — Fondo Santa Rosa (`00110`–`00112`):** Módulo disponible en modo de consulta administrativa con escrituras financieras suspendidas.
+- **FIN-004.1 — Integración de tesorería (Instalado pasivo):** Fase `INSTALADO` con 7 disparadores de integración deshabilitados.
+- **Limpieza de advertencias de compilación (`H-07`):** Retiro de 3 importaciones `NgClass` sin uso (`NG8113`) en `beneficios-reporte.component.ts`, `transferir-puesto-dialog.component.ts` y `asignar-almacen-dialog.component.ts`. Se conservan y justifican las 2 advertencias CommonJS de terceros (`pdfmake`).
+- **Alineación de versión y arquitectura:** Identificador candidato `2.6.0` sincronizado en `package.json`, `package-lock.json`, `version.config.ts` (`Angular 22 Standalone · Supabase PostgreSQL 17 · Tailwind CSS v4`) y `CHANGELOG.md`.
+
+### Cambios integrados en `main` entre v2.5.0 y la línea base `3f6971d`
 
 ### Funcionalidades de Producto e Informes
 - **Reporte Contable (`/reportes/contable`):** Módulo independiente de auditoría y conciliación de ingresos contra la Central de Reportes (`ReporteContableService`, `ReporteContableExcelService`), con clasificación documental (`REGISTRADO`, `SIN REGISTRAR`, `POR VALIDAR`, `NO APLICA`), exportación Excel de **9 hojas** (`00_RESUMEN` a `08_DOCUMENTOS_PENDIENTES`), modo de muestra anonimizada, restricción de exportación DNI para roles `Administrador` y `Caja`, y 8 pruebas unitarias (`cabccec`).
