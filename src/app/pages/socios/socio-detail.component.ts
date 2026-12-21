@@ -1,4 +1,4 @@
-import { Component, computed, effect, inject, OnDestroy, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, effect, inject, OnDestroy, signal, untracked, ChangeDetectionStrategy } from '@angular/core';
 import { DatePipe, DecimalPipe, NgClass } from '@angular/common';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
@@ -875,6 +875,8 @@ export class SocioDetailComponent implements OnDestroy {
   readonly paginaHistorial           = signal<number>(1);
   readonly tamanoPaginaHistorial     = 50;
   private historialSeq               = 0;
+  private accionErpSeq               = 0;
+  private modalAnularSocioId: number | null = null;
   private readonly onVisibilityChange = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
       const id = this.socioId();
@@ -953,9 +955,11 @@ export class SocioDetailComponent implements OnDestroy {
     effect(() => {
       const id = this.socioId();
       if (id !== null) {
-        this.cleanupRealtime?.();
-        this.cleanupRealtime = null;
-        void this.cargar(id);
+        untracked(() => {
+          this.cleanupRealtime?.();
+          this.cleanupRealtime = null;
+          void this.cargar(id);
+        });
       }
     });
   }
@@ -968,6 +972,11 @@ export class SocioDetailComponent implements OnDestroy {
   }
 
   private async cargar(id: number): Promise<void> {
+    this.historialSeq++;
+    this.accionErpSeq++;
+    this.modalAnularAbierto.set(false);
+    this.pagoAAnular.set(null);
+    this.modalAnularSocioId = null;
     this.loading.set(true);
     this.detalle.set(null);
     this.error.set(null);
@@ -1065,28 +1074,38 @@ export class SocioDetailComponent implements OnDestroy {
   }
 
   async onAbrirReciboErp(ev: AccionReciboErp): Promise<void> {
+    const personaId = this.socioId();
+    if (personaId === null) return;
+    const seq = ++this.accionErpSeq;
     let pago = this.historial().find(p => p.id === ev.origenId) ?? null;
     if (!pago) {
       try {
-        pago = await this.pagosSvc.obtenerPagoPorId(ev.origenId);
+        pago = await this.pagosSvc.obtenerPagoPorId(ev.origenId, { tipo: 'socio', id: personaId });
       } catch (e: unknown) {
+        if (seq !== this.accionErpSeq || this.socioId() !== personaId) return;
         this.historialUnificadoError.set(e instanceof Error ? e.message : 'No se pudo cargar el recibo ERP.');
         return;
       }
     }
+    if (seq !== this.accionErpSeq || this.socioId() !== personaId) return;
     if (pago) void this.abrirReciboPdf(pago, ev.formato);
   }
 
   async onAnularPagoErp(origenId: number): Promise<void> {
+    const personaId = this.socioId();
+    if (personaId === null) return;
+    const seq = ++this.accionErpSeq;
     let pago = this.historial().find(p => p.id === origenId) ?? null;
     if (!pago) {
       try {
-        pago = await this.pagosSvc.obtenerPagoPorId(origenId);
+        pago = await this.pagosSvc.obtenerPagoPorId(origenId, { tipo: 'socio', id: personaId });
       } catch (e: unknown) {
+        if (seq !== this.accionErpSeq || this.socioId() !== personaId) return;
         this.historialUnificadoError.set(e instanceof Error ? e.message : 'No se pudo cargar el pago ERP.');
         return;
       }
     }
+    if (seq !== this.accionErpSeq || this.socioId() !== personaId) return;
     if (pago) this.abrirModalAnular(pago);
   }
 
@@ -1138,6 +1157,7 @@ export class SocioDetailComponent implements OnDestroy {
   // ─── Anulación ─────────────────────────────────────────────────────────────
 
   abrirModalAnular(pago: PagoHistorial): void {
+    this.modalAnularSocioId = this.socioId();
     this.pagoAAnular.set(pago);
     this.motivoSeleccionado.set('');
     this.motivoPersonalizado.set('');
@@ -1158,7 +1178,7 @@ export class SocioDetailComponent implements OnDestroy {
   async confirmarAnulacion(): Promise<void> {
     const pago = this.pagoAAnular();
     const id   = this.socioId();
-    if (!pago || !id) return;
+    if (!pago || !id || this.modalAnularSocioId !== id) return;
 
     const motivo = this.motivoFinal();
     if (!motivo) {

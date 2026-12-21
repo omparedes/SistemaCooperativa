@@ -1,5 +1,6 @@
 import { Component, computed, inject, OnDestroy, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
-import { ActivatedRoute, Router, RouterModule } from '@angular/router';
+import { ActivatedRoute, ParamMap, Router, RouterModule } from '@angular/router';
+import type { Subscription } from 'rxjs';
 import { CuentaCorrienteService } from './cuenta-corriente.service';
 import { AuthService } from '../../core/services/auth.service';
 import { CapacidadesSistemaService } from '../../core/services/capacidades-sistema.service';
@@ -976,6 +977,8 @@ export class CuentaCorrienteDetailComponent implements OnInit, OnDestroy {
   readonly paginaHistorial           = signal<number>(1);
   readonly tamanoPaginaHistorial     = 50;
   private historialSeq               = 0;
+  private detalleSeq                 = 0;
+  private paramMapSub?: Subscription;
   private readonly onVisibilityChange = () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'visible' && this.personaId) {
       void this.cargarHistorialUnificado();
@@ -1153,43 +1156,80 @@ export class CuentaCorrienteDetailComponent implements OnInit, OnDestroy {
   }
 
   async ngOnInit(): Promise<void> {
-    const tipoParam = this.route.snapshot.paramMap.get('tipo');
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+    }
+    void this.cargarConceptos();
+    const paramMap$ = this.route.paramMap;
+    if (paramMap$ && typeof paramMap$.subscribe === 'function') {
+      this.paramMapSub = paramMap$.subscribe((pm) => {
+        void this.aplicarCambioRuta(pm);
+      });
+    } else {
+      await this.aplicarCambioRuta(this.route.snapshot.paramMap);
+    }
+  }
+
+  private async aplicarCambioRuta(pm: ParamMap): Promise<void> {
+    const tipoParam = pm.get('tipo');
     if (tipoParam !== 'socio' && tipoParam !== 'inquilino') {
       void this.router.navigate(['/cuenta-corriente']);
       return;
     }
-    this.tipo      = tipoParam;
-    this.personaId = Number(this.route.snapshot.paramMap.get('id'));
-    if (!this.personaId) {
+    const idParam = Number(pm.get('id'));
+    if (!Number.isInteger(idParam) || idParam <= 0) {
       void this.router.navigate(['/cuenta-corriente']);
       return;
     }
+    this.detalleSeq++;
+    this.historialSeq++;
+    this.tipo = tipoParam;
+    this.personaId = idParam;
+    // Invalidar estado y modales de la identidad anterior inmediatamente
+    this.modalCargo.set(false);
+    this.modalAbono.set(false);
+    this.modalAjusteSaldo.set(false);
+    this.modalEditarPago.set(null);
+    this.modalAnularPago.set(null);
+    this.modalAnularCargo.set(null);
+    this.modalModificarCargo.set(null);
+    this.detalle.set(null);
+    this.ajustesSaldo.set([]);
+    this.historialUnificado.set([]);
+    this.historialContadores.set(CONTADORES_VACIOS);
     this.filtroHistorial.set('todos');
     this.paginaHistorial.set(1);
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', this.onVisibilityChange);
-    }
-    await Promise.all([this.cargarDetalle(), this.cargarConceptos()]);
+    this.error.set(null);
+    this.historialUnificadoError.set(null);
+    await this.cargarDetalle();
   }
 
   ngOnDestroy(): void {
+    this.paramMapSub?.unsubscribe();
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
     }
   }
 
   private async cargarDetalle(): Promise<void> {
+    const seq = ++this.detalleSeq;
+    const tipo = this.tipo;
+    const personaId = this.personaId;
     this.cargando.set(true);
     this.error.set(null);
+    void this.cargarHistorialUnificado();
     try {
       const caps = await this.capSvc.cargar();
-      const d = await this.svc.obtenerDetalle(this.tipo, this.personaId);
+      const d = await this.svc.obtenerDetalle(tipo, personaId);
+      if (seq !== this.detalleSeq || this.tipo !== tipo || this.personaId !== personaId) return;
       this.detalle.set(d);
-      void this.cargarHistorialUnificado();
       if (caps.ajustes_saldo) {
         try {
-          this.ajustesSaldo.set(await this.svc.listarAjustesSaldo(this.tipo, this.personaId));
+          const aj = await this.svc.listarAjustesSaldo(tipo, personaId);
+          if (seq !== this.detalleSeq || this.tipo !== tipo || this.personaId !== personaId) return;
+          this.ajustesSaldo.set(aj);
         } catch (errAjustes: unknown) {
+          if (seq !== this.detalleSeq) return;
           if (this.capSvc.esErrorFuncionAusente(errAjustes)) {
             await this.capSvc.cargar(true);
             this.ajustesSaldo.set([]);
@@ -1207,9 +1247,12 @@ export class CuentaCorrienteDetailComponent implements OnInit, OnDestroy {
         }
       }
     } catch (e: unknown) {
+      if (seq !== this.detalleSeq) return;
       this.error.set(e instanceof Error ? e.message : 'Error al cargar el detalle');
     } finally {
-      this.cargando.set(false);
+      if (seq === this.detalleSeq) {
+        this.cargando.set(false);
+      }
     }
   }
 

@@ -414,11 +414,15 @@ export class PagosService {
 
   /**
    * Obtiene un pago ERP individual por ID sin depender del límite de 100 filas
-   * del listado legado (FIN-A1-03).
+   * del listado legado (FIN-A1-03). Si se proporciona `expected`, exige
+   * pertenencia al pagador seleccionado.
    */
-  async obtenerPagoPorId(pagoId: number): Promise<PagoHistorial | null> {
+  async obtenerPagoPorId(
+    pagoId: number,
+    expected?: { tipo: TipoPagador; id: number },
+  ): Promise<PagoHistorial | null> {
     if (!Number.isInteger(pagoId) || pagoId <= 0) return null;
-    const { data, error } = await this.db
+    let query = this.db
       .from('pagos')
       .select(`
         id, codigo_transaccion, fecha_pago, monto_total, metodo_pago, comprobante,
@@ -433,8 +437,14 @@ export class PagosService {
           )
         )
       `)
-      .eq('id', pagoId)
-      .maybeSingle();
+      .eq('id', pagoId);
+
+    if (expected) {
+      const campo = expected.tipo === 'socio' ? 'socio_id' : 'inquilino_id';
+      query = query.eq(campo, expected.id);
+    }
+
+    const { data, error } = await query.maybeSingle();
 
     if (error) throw new Error(error.message);
     if (!data) return null;
