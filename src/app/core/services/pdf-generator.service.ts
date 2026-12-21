@@ -9,6 +9,7 @@ import {
   ConfiguracionRecibosService,
   FormatoImpresion,
 } from './configuracion-recibos.service';
+import type { RegistroHistorialUnificado } from './historial-unificado.service';
 
 export type { FormatoImpresion };
 import type {
@@ -2332,6 +2333,171 @@ export class PdfGeneratorService {
   ): Promise<DocDefinition> {
     const cfg = cfgOverride ?? await this.configSvc.cargar();
     return this.construirDocumento(d, cfg, null, formato);
+  }
+
+  /**
+   * Construye la definición PDF de una copia de recibo físico histórico (FIN-002B.1).
+   * Mantiene obligatoriamente la leyenda y marca de agua:
+   * "COPIA DE REGISTRO HISTÓRICO — NO ES RECIBO DIGITAL".
+   * Nunca emite ni reutiliza correlativos RIB nuevos.
+   */
+  construirDefinicionCopiaHistorica(reg: RegistroHistorialUnificado): DocDefinition {
+    const leyenda = 'COPIA DE REGISTRO HISTÓRICO — NO ES RECIBO DIGITAL';
+    const atribucion = reg.codigo_puesto
+      ? `Puesto ${reg.codigo_puesto}`
+      : (reg.atribucion_estado === 'SIN_PUESTO' ? 'SIN_PUESTO' : (reg.atribucion_estado ?? '—'));
+
+    const filasConceptos: TableCell[][] = [
+      [
+        encTH('Concepto'),
+        encTH('Período', 'center'),
+        encTH('Método', 'center'),
+        encTH('Importe', 'right'),
+      ],
+      ...reg.conceptos.map((c) => {
+        const periodo = c.periodo_anio && c.periodo_mes
+          ? `${c.periodo_anio}/${String(c.periodo_mes).padStart(2, '0')}`
+          : '—';
+        return [
+          { text: c.concepto, fontSize: 8.5, color: C.negro },
+          { text: periodo, fontSize: 8.5, alignment: 'center' as const, color: C.grisOsc },
+          { text: c.metodo_pago || reg.metodo_pago, fontSize: 8.5, alignment: 'center' as const, color: C.grisOsc },
+          { text: `S/ ${Number(c.monto ?? 0).toFixed(2)}`, fontSize: 8.5, alignment: 'right' as const, bold: true, color: C.negro },
+        ];
+      }),
+    ];
+
+    if (reg.conceptos.length === 0) {
+      filasConceptos.push([
+        { text: 'Sin detalle de conceptos registrado', colSpan: 4, alignment: 'center' as const, fontSize: 8, italics: true, color: C.grisTxt },
+        {}, {}, {},
+      ]);
+    }
+
+    const notas: DocDefinition[] = [];
+    if (reg.pago_erp_vinculado_codigo) {
+      notas.push({
+        text: `Vínculo ERP verificado: ${reg.pago_erp_vinculado_codigo} (no duplica ingreso financiero).`,
+        fontSize: 8,
+        color: '#0369A1',
+        margin: [0, 6, 0, 0],
+      } as unknown as DocDefinition);
+    }
+    if (reg.fuente_documento) {
+      notas.push({
+        text: `Fuente documental: ${reg.fuente_documento}`,
+        fontSize: 8,
+        color: C.grisTxt,
+        margin: [0, 4, 0, 0],
+      } as unknown as DocDefinition);
+    }
+    if (reg.observacion) {
+      notas.push({
+        text: `Observación: ${reg.observacion}`,
+        fontSize: 8,
+        color: C.grisOsc,
+        margin: [0, 4, 0, 0],
+      } as unknown as DocDefinition);
+    }
+
+    return {
+      pageSize: 'A4',
+      pageMargins: [40, 45, 40, 50],
+      defaultStyle: { font: 'Roboto', fontSize: 9, lineHeight: 1.25 },
+      watermark: {
+        text: 'COPIA HISTÓRICA',
+        color: '#D97706',
+        opacity: 0.08,
+        bold: true,
+      },
+      content: [
+        {
+          table: {
+            widths: ['*'],
+            body: [[{
+              text: leyenda,
+              fontSize: 9.5,
+              bold: true,
+              color: '#92400E',
+              fillColor: '#FEF3C7',
+              alignment: 'center' as const,
+              margin: [6, 5, 6, 5],
+            }]],
+          },
+          layout: {
+            hLineWidth: () => 1,
+            vLineWidth: () => 1,
+            hLineColor: () => '#D97706',
+            vLineColor: () => '#D97706',
+          } as CustomTableLayout,
+          margin: [0, 0, 0, 14],
+        },
+        {
+          text: 'COOPERATIVA DE COMERCIANTES PRIMERO DE MAYO',
+          fontSize: 11,
+          bold: true,
+          alignment: 'center' as const,
+          color: C.negro,
+        },
+        {
+          text: `Folio Físico Histórico: ${reg.documento_codigo}`,
+          fontSize: 13,
+          bold: true,
+          alignment: 'center' as const,
+          color: '#92400E',
+          margin: [0, 4, 0, 14],
+        },
+        {
+          table: {
+            widths: ['32%', '68%'],
+            body: [
+              [etq('Talonario'), val(reg.talonario_codigo ?? '—')],
+              [etq('Fecha del recibo físico'), val(reg.fecha_efectiva)],
+              [etq('Pagador'), val(reg.pagador_nombre ?? '—')],
+              [etq('DNI'), val(reg.pagador_dni ?? '—')],
+              [etq('Atribución histórica'), val(atribucion)],
+              [etq('Estado documental'), val(reg.estado)],
+              [etq('Método de pago'), val(reg.metodo_pago)],
+              [etq('Referencia bancaria'), val(reg.referencia_bancaria ?? '—')],
+              [etq('Versión registrada'), val(`v${reg.version_actual}`)],
+            ],
+          },
+          layout: 'lightHorizontalLines',
+          margin: [0, 0, 0, 14],
+        },
+        {
+          table: {
+            headerRows: 1,
+            widths: ['*', '18%', '22%', '20%'],
+            body: filasConceptos,
+          },
+          layout: 'lightHorizontalLines',
+          margin: [0, 0, 0, 10],
+        },
+        {
+          text: `TOTAL DOCUMENTAL: S/ ${Number(reg.importe ?? 0).toFixed(2)}`,
+          fontSize: 12,
+          bold: true,
+          alignment: 'right' as const,
+          color: C.negro,
+          margin: [0, 4, 0, 10],
+        },
+        ...notas,
+        {
+          text: `${leyenda}. Este documento es una reproducción informativa de un registro físico histórico digitalizado y no constituye un comprobante de pago digital ni un nuevo recibo RIB.`,
+          fontSize: 7.5,
+          italics: true,
+          color: C.grisTxt,
+          margin: [0, 20, 0, 0],
+        },
+      ],
+    } as unknown as DocDefinition;
+  }
+
+  /** Genera y abre en nueva pestaña la copia PDF de un recibo físico histórico. */
+  async generarCopiaHistoricaYAbrir(reg: RegistroHistorialUnificado): Promise<void> {
+    const pm = await this.cargarModulo();
+    await pm.createPdf(this.construirDefinicionCopiaHistorica(reg)).open();
   }
 }
 

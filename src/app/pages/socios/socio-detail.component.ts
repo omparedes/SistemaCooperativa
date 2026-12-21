@@ -9,6 +9,17 @@ import { AuthService } from '../../core/services/auth.service';
 import { DeudaPendiente, SocioDetalle } from './socio.model';
 import { PagoHistorial, resumirPagoConSaldo } from '../pagos/pago.model';
 import { BeneficiosService, BeneficioSocio } from '../../core/services/beneficios.service';
+import {
+  CONTADORES_VACIOS,
+  ContadoresHistorialUnificado,
+  FiltroOrigenHistorial,
+  HistorialUnificadoService,
+  RegistroHistorialUnificado,
+} from '../../core/services/historial-unificado.service';
+import {
+  AccionReciboErp,
+  HistorialUnificadoPanelComponent,
+} from '../../shared/components/historial-unificado-panel/historial-unificado-panel.component';
 import { FormsModule } from '@angular/forms';
 
 type Tab = 'pagos' | 'deudas' | 'configuracion' | 'dietas' | 'provision_social';
@@ -30,7 +41,7 @@ const MOTIVOS_ANULACION = [
 @Component({
   selector: 'app-socio-detail',
   standalone: true,
-  imports: [NgClass, DatePipe, DecimalPipe, RouterModule, FormsModule],
+  imports: [NgClass, DatePipe, DecimalPipe, RouterModule, FormsModule, HistorialUnificadoPanelComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="p-6 max-w-7xl mx-auto">
@@ -179,12 +190,12 @@ const MOTIVOS_ANULACION = [
                     ? 'text-brand-600 dark:text-brand-400 border-brand-600 dark:border-brand-400'
                     : 'text-gray-500 border-transparent'"
                   class="px-4 py-3 -mb-px border-b-2 font-medium text-sm transition hover:text-brand-600 dark:hover:text-brand-400">
-                  Historial de Pagos
-                  @if (historialLoading()) {
+                  Historial
+                  @if (historialUnificadoLoading()) {
                     <span class="ml-1.5 inline-block h-3 w-3 rounded-full border border-brand-400 border-t-transparent animate-spin align-middle"></span>
-                  } @else if (historial().length > 0) {
+                  } @else if (historialContadores().total > 0) {
                     <span class="ml-1.5 inline-flex items-center justify-center px-2 py-0.5 rounded-full text-xs bg-brand-100 dark:bg-brand-900/40 text-brand-600 dark:text-brand-300">
-                      {{ historial().length }}
+                      {{ historialContadores().total }}
                     </span>
                   }
                 </button>
@@ -239,183 +250,22 @@ const MOTIVOS_ANULACION = [
             </div>
 
             <div class="p-4">
-              <!-- ─── TAB: PAGOS ─────────────────────────────────────────────── -->
+              <!-- ─── TAB: PAGOS / HISTORIAL UNIFICADO ─────────────────────── -->
               @if (tab() === 'pagos') {
-                @if (historialLoading()) {
-                  <div class="py-12 flex items-center justify-center gap-3 text-gray-400 dark:text-gray-500">
-                    <span class="inline-block h-4 w-4 rounded-full border-2 border-brand-500 border-t-transparent animate-spin"></span>
-                    Cargando historial de pagos...
-                  </div>
-
-                } @else if (historialError()) {
-                  <div class="p-3 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-sm">
-                    {{ historialError() }}
-                  </div>
-
-                } @else if (historial().length === 0) {
-                  <div class="py-16 flex flex-col items-center text-center text-gray-500 dark:text-gray-400">
-                    <svg class="h-12 w-12 mb-3 opacity-30" fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-                    </svg>
-                    <p class="font-medium text-gray-700 dark:text-gray-300">Sin pagos registrados</p>
-                    <p class="text-sm mt-1">Los recibos de este socio aparecerán aquí.</p>
-                  </div>
-
-                } @else {
-                  <!-- Indicador de Realtime -->
-                  <div class="mb-3 flex items-center gap-1.5 text-xs text-gray-400 dark:text-gray-500">
-                    <span class="inline-block h-2 w-2 rounded-full bg-green-400 animate-pulse"></span>
-                    Actualización en tiempo real activa
-                  </div>
-
-                  <div class="overflow-x-auto">
-                    <table class="w-full text-sm">
-                      <thead class="bg-gray-50 dark:bg-gray-900/50 text-gray-600 dark:text-gray-400 uppercase text-xs">
-                        <tr>
-                          <th class="px-3 py-2.5 text-left font-medium">Fecha / Hora</th>
-                          <th class="px-3 py-2.5 text-left font-medium">Código</th>
-                          <th class="px-3 py-2.5 text-right font-medium">Monto</th>
-                          <th class="px-3 py-2.5 text-center font-medium">Método</th>
-                          <th class="px-3 py-2.5 text-center font-medium">Conceptos</th>
-                          <th class="px-3 py-2.5 text-right font-medium">Acciones</th>
-                        </tr>
-                      </thead>
-                      <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                        @for (p of historial(); track p.id) {
-                          <tr [ngClass]="p.anulado
-                              ? 'bg-red-50/40 dark:bg-red-900/10 opacity-75'
-                              : 'hover:bg-gray-50 dark:hover:bg-gray-800/60'"
-                            class="transition">
-                            <!-- Fecha -->
-                            <td class="px-3 py-2.5 text-xs whitespace-nowrap"
-                              [ngClass]="p.anulado ? 'text-gray-400 dark:text-gray-500' : 'text-gray-600 dark:text-gray-400'">
-                              {{ p.fecha_pago | date:'dd/MM/yyyy HH:mm' }}
-                            </td>
-
-                            <!-- Código + badge ANULADO -->
-                            <td class="px-3 py-2.5">
-                              <span class="font-mono text-xs whitespace-nowrap"
-                                [ngClass]="p.anulado
-                                  ? 'line-through text-gray-400 dark:text-gray-500'
-                                  : 'text-brand-600 dark:text-brand-400'">
-                                {{ p.codigo_transaccion }}
-                              </span>
-                              @if (p.anulado) {
-                                <span class="block mt-0.5 text-[10px] font-semibold uppercase tracking-wide text-red-600 dark:text-red-400">
-                                  Anulado
-                                  @if (p.motivo_anulacion) {
-                                    <span class="font-normal normal-case tracking-normal">· {{ p.motivo_anulacion }}</span>
-                                  }
-                                </span>
-                              }
-                            </td>
-
-                            <!-- Monto -->
-                            <td class="px-3 py-2.5 text-right font-semibold tabular-nums whitespace-nowrap"
-                              [ngClass]="p.anulado
-                                ? 'line-through text-gray-400 dark:text-gray-500'
-                                : 'text-gray-900 dark:text-white'">
-                              S/ {{ resumenPago(p).importeRecibo.toFixed(2) }}
-                            </td>
-
-                            <!-- Método -->
-                            <td class="px-3 py-2.5 text-center">
-                              @if (!p.anulado) {
-                                @if (resumenPago(p).esSoloSaldoFavor) {
-                                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-purple-50 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300">
-                                    Saldo a favor
-                                  </span>
-                                } @else if (resumenPago(p).esMixto) {
-                                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 dark:bg-amber-900/30 text-amber-700 dark:text-amber-300">
-                                    {{ resumenPago(p).etiquetaMetodo }}
-                                  </span>
-                                } @else if (p.metodo_pago === 'Efectivo') {
-                                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-green-50 dark:bg-green-900/30 text-green-700 dark:text-green-300">
-                                    Efectivo
-                                  </span>
-                                } @else {
-                                  <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300">
-                                    Transferencia
-                                  </span>
-                                }
-                              } @else {
-                                <span class="text-xs text-gray-400 dark:text-gray-500">—</span>
-                              }
-                            </td>
-
-                            <!-- Conceptos -->
-                            <td class="px-3 py-2.5 text-center">
-                              <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs"
-                                [ngClass]="p.anulado
-                                  ? 'bg-red-50 dark:bg-red-900/20 text-red-400 dark:text-red-500 line-through'
-                                  : 'bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300'">
-                                {{ p.detalle.length }} {{ p.detalle.length === 1 ? 'concepto' : 'conceptos' }}
-                              </span>
-                            </td>
-
-                            <!-- Acciones -->
-                            <td class="px-3 py-2.5 text-right">
-                              <div class="flex items-center justify-end gap-1">
-                                <!-- Recibo (Selección A4 o Ticket 80 mm) -->
-                                <div class="inline-flex items-center rounded-lg border border-gray-200 dark:border-gray-600 shadow-xs overflow-hidden">
-                                  <button
-                                    type="button"
-                                    (click)="abrirReciboPdf(p, 'A4')"
-                                    [disabled]="generandoPdfId() === p.id"
-                                    title="Abrir recibo PDF A4 (Predeterminado)"
-                                    class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:text-gray-300 dark:hover:bg-gray-700/60 transition disabled:opacity-40 border-r border-gray-200 dark:border-gray-600">
-                                    @if (generandoPdfId() === p.id && formatoGenerandoId() === 'A4') {
-                                      <svg class="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-                                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
-                                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-                                      </svg>
-                                    } @else {
-                                      <svg class="h-3.5 w-3.5 text-red-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
-                                      </svg>
-                                    }
-                                    <span>A4</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    (click)="abrirReciboPdf(p, 'TICKET_80MM')"
-                                    [disabled]="generandoPdfId() === p.id"
-                                    title="Abrir ticket térmico (80 mm)"
-                                    class="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 dark:text-gray-300 dark:hover:bg-gray-700/60 transition disabled:opacity-40">
-                                    @if (generandoPdfId() === p.id && formatoGenerandoId() === 'TICKET_80MM') {
-                                      <svg class="h-3.5 w-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-                                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
-                                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-                                      </svg>
-                                    } @else {
-                                      <svg class="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/>
-                                      </svg>
-                                    }
-                                    <span>Ticket</span>
-                                  </button>
-                                </div>
-
-                                <!-- Anular (solo Admin, solo pagos vigentes) -->
-                                @if (authSvc.esAdmin() && !p.anulado) {
-                                  <button
-                                    (click)="abrirModalAnular(p)"
-                                    title="Anular recibo"
-                                    class="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border border-red-200 dark:border-red-800 text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 hover:border-red-400 transition text-xs">
-                                    <svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                                      <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
-                                    </svg>
-                                    Anular
-                                  </button>
-                                }
-                              </div>
-                            </td>
-                          </tr>
-                        }
-                      </tbody>
-                    </table>
-                  </div>
-                }
+                <app-historial-unificado-panel
+                  [registros]="historialUnificado()"
+                  [contadores]="historialContadores()"
+                  [loading]="historialUnificadoLoading()"
+                  [error]="historialUnificadoError()"
+                  [filtro]="filtroHistorial()"
+                  [puedeAnularErp]="authSvc.esAdmin()"
+                  [generandoPdfId]="generandoPdfId()"
+                  [formatoGenerandoId]="formatoGenerandoId()"
+                  [mostrarRealtime]="true"
+                  (filtroChange)="onFiltroHistorialChange($event)"
+                  (abrirReciboErp)="onAbrirReciboErp($event)"
+                  (anularPagoErp)="onAnularPagoErp($event)"
+                />
 
               <!-- ─── TAB: DEUDAS ──────────────────────────────────────────── -->
               } @else if (tab() === 'deudas') {
@@ -990,6 +840,7 @@ export class SocioDetailComponent implements OnDestroy {
   private readonly pdfSvc     = inject(PdfGeneratorService);
   protected readonly authSvc  = inject(AuthService);
   private readonly beneficiosSvc = inject(BeneficiosService);
+  private readonly historialUnificadoSvc = inject(HistorialUnificadoService);
 
   irAEditar(): void {
     const id = this.socioId();
@@ -1012,6 +863,11 @@ export class SocioDetailComponent implements OnDestroy {
   readonly historial        = signal<PagoHistorial[]>([]);
   readonly historialLoading = signal(false);
   readonly historialError   = signal<string | null>(null);
+  readonly historialUnificado        = signal<RegistroHistorialUnificado[]>([]);
+  readonly historialContadores       = signal<ContadoresHistorialUnificado>(CONTADORES_VACIOS);
+  readonly historialUnificadoLoading = signal(false);
+  readonly historialUnificadoError   = signal<string | null>(null);
+  readonly filtroHistorial           = signal<FiltroOrigenHistorial>('todos');
   readonly generandoPdfId     = signal<number | null>(null);
   readonly formatoGenerandoId = signal<FormatoImpresion | null>(null);
 
@@ -1118,6 +974,7 @@ export class SocioDetailComponent implements OnDestroy {
   private async cargarHistorial(id: number): Promise<void> {
     this.historialLoading.set(true);
     this.historialError.set(null);
+    void this.cargarHistorialUnificado(id);
     try {
       const lista = await this.pagosSvc.obtenerHistorialPorPagador(id, 'socio');
       this.historial.set(lista);
@@ -1126,6 +983,47 @@ export class SocioDetailComponent implements OnDestroy {
     } finally {
       this.historialLoading.set(false);
     }
+  }
+
+  private async cargarHistorialUnificado(id: number): Promise<void> {
+    this.historialUnificadoLoading.set(true);
+    this.historialUnificadoError.set(null);
+    try {
+      const unif = await this.historialUnificadoSvc.obtenerHistorial('socio', id, this.filtroHistorial());
+      this.historialUnificado.set(unif.registros);
+      this.historialContadores.set(unif.contadores);
+    } catch (e: unknown) {
+      this.historialUnificadoError.set(e instanceof Error ? e.message : 'Error al cargar historial unificado');
+    } finally {
+      this.historialUnificadoLoading.set(false);
+    }
+  }
+
+  async onFiltroHistorialChange(filtro: FiltroOrigenHistorial): Promise<void> {
+    this.filtroHistorial.set(filtro);
+    const id = this.socioId();
+    if (id === null) return;
+    this.historialUnificadoLoading.set(true);
+    this.historialUnificadoError.set(null);
+    try {
+      const unif = await this.historialUnificadoSvc.obtenerHistorial('socio', id, filtro);
+      this.historialUnificado.set(unif.registros);
+      this.historialContadores.set(unif.contadores);
+    } catch (e: unknown) {
+      this.historialUnificadoError.set(e instanceof Error ? e.message : 'Error al filtrar historial');
+    } finally {
+      this.historialUnificadoLoading.set(false);
+    }
+  }
+
+  onAbrirReciboErp(ev: AccionReciboErp): void {
+    const pago = this.historial().find(p => p.id === ev.origenId);
+    if (pago) void this.abrirReciboPdf(pago, ev.formato);
+  }
+
+  onAnularPagoErp(origenId: number): void {
+    const pago = this.historial().find(p => p.id === origenId);
+    if (pago) this.abrirModalAnular(pago);
   }
 
   irARegistrarPago(): void {

@@ -3,6 +3,14 @@ import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { CuentaCorrienteService } from './cuenta-corriente.service';
 import { AuthService } from '../../core/services/auth.service';
 import { CapacidadesSistemaService } from '../../core/services/capacidades-sistema.service';
+import {
+  CONTADORES_VACIOS,
+  ContadoresHistorialUnificado,
+  FiltroOrigenHistorial,
+  HistorialUnificadoService,
+  RegistroHistorialUnificado,
+} from '../../core/services/historial-unificado.service';
+import { HistorialUnificadoPanelComponent } from '../../shared/components/historial-unificado-panel/historial-unificado-panel.component';
 import { ErrorEscrituraCaja, esEscrituraIncierta } from '../../shared/utils/errores';
 import { resumirPagoConSaldo } from '../pagos/pago.model';
 import {
@@ -53,7 +61,7 @@ type Tab = 'deudas' | 'pagos' | 'ajustes';
 @Component({
   selector: 'app-cuenta-corriente-detail',
   standalone: true,
-  imports: [RouterModule],
+  imports: [RouterModule, HistorialUnificadoPanelComponent],
   changeDetection: ChangeDetectionStrategy.Eager,
   template: `
     <div class="mx-auto max-w-5xl p-4 md:p-6">
@@ -184,10 +192,15 @@ type Tab = 'deudas' | 'pagos' | 'ajustes';
           </div>
           <!-- Pagos realizados -->
           <div class="rounded-2xl border border-gray-200 bg-gray-50 p-4 dark:border-gray-700 dark:bg-gray-700/30">
-            <p class="text-xs font-medium text-gray-500 dark:text-gray-400">Pagos Realizados</p>
+            <p class="text-xs font-medium text-gray-500 dark:text-gray-400">Pagos ERP Vigentes</p>
             <p class="mt-1 text-2xl font-bold text-gray-800 dark:text-white">
-              {{ pagosActivos().length }}
+              {{ historialContadores().total > 0 ? historialContadores().erp_vigentes : pagosActivos().length }}
             </p>
+            @if (historialContadores().erp_anulados > 0 || historialContadores().historicos_total > 0) {
+              <p class="mt-1 text-[11px] text-gray-500 dark:text-gray-400">
+                {{ historialContadores().erp_anulados }} anul. · {{ historialContadores().historicos_total }} hist.
+              </p>
+            }
           </div>
         </div>
 
@@ -212,9 +225,9 @@ type Tab = 'deudas' | 'pagos' | 'ajustes';
                     [class]="tab() === 'pagos'
                       ? 'border-brand-500 text-brand-600 dark:text-brand-400'
                       : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200'">
-              Historial de Pagos
+              Historial
               <span class="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300">
-                {{ pagosActivos().length }}
+                {{ historialContadores().total > 0 ? historialContadores().total : pagosActivos().length }}
               </span>
             </button>
             @if (capSvc.ajustesSaldoHabilitado()) {
@@ -376,94 +389,22 @@ type Tab = 'deudas' | 'pagos' | 'ajustes';
             </div>
           }
 
-          <!-- ── TAB PAGOS ─────────────────────────────────────────────── -->
+          <!-- ── TAB PAGOS / HISTORIAL UNIFICADO ───────────────────────── -->
           @if (tab() === 'pagos') {
-            <div class="overflow-x-auto">
-              <table class="w-full text-sm">
-                <thead class="bg-gray-50 dark:bg-gray-700/50">
-                  <tr>
-                    <th class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Transacción</th>
-                    <th class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Fecha</th>
-                    <th class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Método</th>
-                    <th class="px-5 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Total</th>
-                    <th class="px-5 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Conceptos</th>
-                    <th class="px-5 py-3 text-center text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">Acciones</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
-                  @for (pg of detalle()!.pagos; track pg.id) {
-                    <tr [class]="pg.anulado ? 'opacity-50 bg-gray-50 dark:bg-gray-800/50' : 'bg-white dark:bg-gray-800'">
-                      <td class="px-5 py-3.5">
-                        <p class="font-mono text-xs font-medium text-gray-800 dark:text-white">
-                          {{ pg.codigo_transaccion }}
-                        </p>
-                        @if (pg.comprobante) {
-                          <p class="text-xs text-gray-400">Ref: {{ pg.comprobante }}</p>
-                        }
-                        @if (pg.anulado) {
-                          <p class="text-xs text-red-500">ANULADO</p>
-                        }
-                      </td>
-                      <td class="px-5 py-3.5 text-gray-600 dark:text-gray-300">
-                        {{ formatFecha(pg.fecha_pago) }}
-                      </td>
-                      <td class="px-5 py-3.5">
-                        <span class="rounded-full px-2 py-0.5 text-xs"
-                              [class]="resumenPago(pg).esSoloSaldoFavor
-                                ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
-                                : resumenPago(pg).esMixto
-                                  ? 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400'
-                                  : pg.metodo_pago === 'Efectivo'
-                                    ? 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400'
-                                    : 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'">
-                          {{ resumenPago(pg).etiquetaMetodo }}
-                        </span>
-                      </td>
-                      <td class="px-5 py-3.5 text-right font-bold text-gray-800 dark:text-white">
-                        {{ formatSoles(resumenPago(pg).importeRecibo) }}
-                      </td>
-                      <td class="px-5 py-3.5">
-                        <div class="flex flex-wrap gap-1">
-                          @for (d of pg.detalle; track d.concepto) {
-                            <span class="rounded-full border border-gray-200 bg-gray-50 px-2 py-0.5 text-xs text-gray-600
-                                         dark:border-gray-700 dark:bg-gray-700 dark:text-gray-300">
-                              {{ d.concepto }}: {{ formatSoles(d.monto_aplicado) }}
-                            </span>
-                          }
-                        </div>
-                      </td>
-                      <td class="px-5 py-3.5 text-center">
-                        @if (!pg.anulado && authSvc.esAdmin()) {
-                          <div class="flex items-center justify-center gap-1.5">
-                            @if (capSvc.gestionRecibosHabilitado()) {
-                              <button (click)="abrirEditarPago(pg)"
-                                      class="rounded-lg border border-blue-200 px-3 py-1 text-xs font-medium text-blue-600
-                                             hover:bg-blue-50 dark:border-blue-800 dark:text-blue-400 dark:hover:bg-blue-900/20">
-                                Editar
-                              </button>
-                            }
-                            <button (click)="confirmarAnularPago(pg)"
-                                    class="rounded-lg border border-red-200 px-3 py-1 text-xs font-medium text-red-600
-                                           hover:bg-red-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-900/20">
-                              Anular
-                            </button>
-                          </div>
-                        } @else if (pg.anulado) {
-                          <span class="text-xs text-gray-400">Anulado</span>
-                        } @else {
-                          <span class="text-xs text-gray-400">Solo lectura</span>
-                        }
-                      </td>
-                    </tr>
-                  } @empty {
-                    <tr>
-                      <td colspan="6" class="py-10 text-center text-sm text-gray-400">
-                        No hay pagos registrados.
-                      </td>
-                    </tr>
-                  }
-                </tbody>
-              </table>
+            <div class="p-4">
+              <app-historial-unificado-panel
+                [registros]="historialUnificado()"
+                [contadores]="historialContadores()"
+                [loading]="historialUnificadoLoading()"
+                [error]="historialUnificadoError()"
+                [filtro]="filtroHistorial()"
+                [puedeAnularErp]="authSvc.esAdmin()"
+                [puedeEditarErp]="authSvc.esAdmin() && capSvc.gestionRecibosHabilitado()"
+                [mostrarPdfErp]="false"
+                (filtroChange)="onFiltroHistorialChange($event)"
+                (editarPagoErp)="onEditarPagoErp($event)"
+                (anularPagoErp)="onAnularPagoErp($event)"
+              />
             </div>
           }
 
@@ -1007,6 +948,7 @@ export class CuentaCorrienteDetailComponent implements OnInit {
   private readonly svc     = inject(CuentaCorrienteService);
   readonly authSvc         = inject(AuthService);
   readonly capSvc          = inject(CapacidadesSistemaService);
+  private readonly historialUnificadoSvc = inject(HistorialUnificadoService);
   private readonly route   = inject(ActivatedRoute);
   private readonly router  = inject(Router);
 
@@ -1022,6 +964,11 @@ export class CuentaCorrienteDetailComponent implements OnInit {
   readonly error        = signal<string | null>(null);
   readonly detalle      = signal<PersonaDetalle | null>(null);
   readonly ajustesSaldo = signal<AjusteSaldoItem[]>([]);
+  readonly historialUnificado        = signal<RegistroHistorialUnificado[]>([]);
+  readonly historialContadores       = signal<ContadoresHistorialUnificado>(CONTADORES_VACIOS);
+  readonly historialUnificadoLoading = signal(false);
+  readonly historialUnificadoError   = signal<string | null>(null);
+  readonly filtroHistorial           = signal<FiltroOrigenHistorial>('todos');
   readonly tab          = signal<Tab>('deudas');
   readonly conceptos    = signal<{ id: number; nombre: string }[]>([]);
 
@@ -1215,6 +1162,7 @@ export class CuentaCorrienteDetailComponent implements OnInit {
       const caps = await this.capSvc.cargar();
       const d = await this.svc.obtenerDetalle(this.tipo, this.personaId);
       this.detalle.set(d);
+      void this.cargarHistorialUnificado();
       if (caps.ajustes_saldo) {
         try {
           this.ajustesSaldo.set(await this.svc.listarAjustesSaldo(this.tipo, this.personaId));
@@ -1246,6 +1194,39 @@ export class CuentaCorrienteDetailComponent implements OnInit {
     try {
       this.conceptos.set(await this.svc.obtenerConceptos());
     } catch { /* non-critical */ }
+  }
+
+  private async cargarHistorialUnificado(): Promise<void> {
+    this.historialUnificadoLoading.set(true);
+    this.historialUnificadoError.set(null);
+    try {
+      const unif = await this.historialUnificadoSvc.obtenerHistorial(
+        this.tipo,
+        this.personaId,
+        this.filtroHistorial(),
+      );
+      this.historialUnificado.set(unif.registros);
+      this.historialContadores.set(unif.contadores);
+    } catch (e: unknown) {
+      this.historialUnificadoError.set(e instanceof Error ? e.message : 'Error al cargar historial unificado');
+    } finally {
+      this.historialUnificadoLoading.set(false);
+    }
+  }
+
+  async onFiltroHistorialChange(filtro: FiltroOrigenHistorial): Promise<void> {
+    this.filtroHistorial.set(filtro);
+    await this.cargarHistorialUnificado();
+  }
+
+  onEditarPagoErp(origenId: number): void {
+    const pg = this.detalle()?.pagos.find(p => p.id === origenId);
+    if (pg) this.abrirEditarPago(pg);
+  }
+
+  onAnularPagoErp(origenId: number): void {
+    const pg = this.detalle()?.pagos.find(p => p.id === origenId);
+    if (pg) this.confirmarAnularPago(pg);
   }
 
   // ── Modales ────────────────────────────────────────────────────────────────
