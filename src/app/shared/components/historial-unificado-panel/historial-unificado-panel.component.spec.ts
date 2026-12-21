@@ -151,4 +151,55 @@ describe('HistorialUnificadoPanelComponent', () => {
     buttons[2].click();
     expect(emitted).toEqual(['erp', 'historico']);
   });
+
+  it('FIN-A1-01: muestra paginacion para 205 registros y emite cambio de pagina', () => {
+    const pages: number[] = [];
+    component.paginaChange.subscribe((p) => pages.push(p));
+
+    fixture.componentRef.setInput('registros', [regErpVigente]);
+    fixture.componentRef.setInput('contadores', {
+      erp_vigentes: 205,
+      erp_anulados: 0,
+      erp_total: 205,
+      historicos_total: 0,
+      historicos_reconocidos: 0,
+      historicos_conciliados: 0,
+      historicos_pendientes: 0,
+      historicos_anulados: 0,
+      total: 205,
+    });
+    fixture.componentRef.setInput('pagina', 1);
+    fixture.componentRef.setInput('tamanoPagina', 50);
+    fixture.detectChanges();
+
+    expect(component.totalPaginas()).toBe(5);
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('Página 1 de 5');
+    expect(text).toContain('de 205 registros');
+
+    component.irPagina(2);
+    expect(pages).toEqual([2]);
+  });
+
+  it('FIN-A1-04: usa reciboId inequivoco en el enlace al modulo historico', () => {
+    fixture.componentRef.setInput('registros', [regHistorico]);
+    fixture.detectChanges();
+
+    const link = (fixture.nativeElement as HTMLElement).querySelector('tbody tr a') as HTMLAnchorElement | null;
+    expect(link).not.toBeNull();
+    expect(link?.getAttribute('href')).toContain('reciboId=2');
+    expect(link?.getAttribute('href')).not.toContain('q=');
+  });
+
+  it('FIN-A1-05: emite evento recargar al pulsar Actualizar', () => {
+    let calls = 0;
+    component.recargar.subscribe(() => calls++);
+    fixture.detectChanges();
+
+    const btn = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('Actualizar'));
+    expect(btn).toBeTruthy();
+    btn?.click();
+    expect(calls).toBe(1);
+  });
 });

@@ -278,6 +278,42 @@ def seed_fixtures() -> dict:
         INSERT INTO public.socios (id, dni, nombres, apellidos, fecha_ingreso, saldo_a_favor)
         VALUES (99, '90000099', 'SOCIO SIN HIST', 'PRUEBA CA14', '2020-01-01', 0.00);
 
+        -- Inquilino 205 (FIN-A1-01: 205 registros para probar paginación 50x4 + 5)
+        INSERT INTO public.inquilinos (id, dni, nombres, apellidos, saldo_a_favor)
+        VALUES (205, '00000205', 'PAGINACION', 'PRUEBA A101', 0.00);
+
+        INSERT INTO public.pagos (codigo_transaccion, inquilino_id, puesto_id, fecha_pago, monto_total, metodo_pago, created_by)
+        SELECT
+          'RIB-PAG-205-' || lpad(g::text, 3, '0'),
+          205, 157,
+          ('2026-01-01 08:00:00-05'::timestamptz + (g || ' hours')::interval),
+          10.00, 'Efectivo', '{admin_id}'
+        FROM generate_series(1, 205) g;
+
+        -- Inquilino 206 (FIN-A1-02: pago vigente con detalle activo + anulado + sustituido, y pago anulado con detalle histórico)
+        INSERT INTO public.inquilinos (id, dni, nombres, apellidos, saldo_a_favor)
+        VALUES (206, '00000206', 'DETALLES', 'PRUEBA A102', 0.00);
+
+        INSERT INTO public.montos_por_cobrar (id, puesto_id, concepto_id, periodo_anio, periodo_mes, monto, estado, created_by) VALUES
+          (9001, 157, 1, 2026, 1, 50.00, 'Pagado', '{admin_id}'),
+          (9002, 157, 2, 2026, 1, 20.00, 'Pendiente', '{admin_id}'),
+          (9003, 157, 3, 2026, 1, 30.00, 'Pendiente', '{admin_id}')
+        ON CONFLICT (id) DO NOTHING;
+
+        INSERT INTO public.pagos (id, codigo_transaccion, inquilino_id, puesto_id, fecha_pago, monto_total, metodo_pago, created_by)
+        VALUES (9101, 'RIB-A102-VIG', 206, 157, '2026-01-15 10:00:00-05', 50.00, 'Efectivo', '{admin_id}');
+
+        INSERT INTO public.detalle_pagos (pago_id, monto_id, monto_aplicado, created_by, deleted_at, anulado_por, motivo_anulacion, version_pago, sustituido_por_version) VALUES
+          (9101, 9001, 50.00, '{admin_id}', NULL, NULL, NULL, 2, NULL),
+          (9101, 9002, 20.00, '{admin_id}', '2026-01-16 10:00:00-05', '{admin_id}', 'Detalle anulado en vigente', 2, NULL),
+          (9101, 9003, 30.00, '{admin_id}', NULL, NULL, NULL, 1, 2);
+
+        INSERT INTO public.pagos (id, codigo_transaccion, inquilino_id, puesto_id, fecha_pago, monto_total, metodo_pago, created_by, deleted_at, anulado_por, motivo_anulacion)
+        VALUES (9102, 'RIB-A102-ANU', 206, 157, '2026-01-14 10:00:00-05', 20.00, 'Efectivo', '{admin_id}', '2026-01-15 09:00:00-05', '{admin_id}', 'Pago anulado');
+
+        INSERT INTO public.detalle_pagos (pago_id, monto_id, monto_aplicado, created_by, deleted_at, anulado_por, motivo_anulacion, version_pago, sustituido_por_version) VALUES
+          (9102, 9002, 20.00, '{admin_id}', '2026-01-15 09:00:00-05', '{admin_id}', 'Pago anulado', 1, NULL);
+
         -- 28 pagos ERP vigentes para Inquilino 36
         INSERT INTO public.pagos (codigo_transaccion, inquilino_id, puesto_id, fecha_pago, monto_total, metodo_pago, created_by)
         SELECT
@@ -442,6 +478,36 @@ def run_suite(rest_url: str, tokens: dict, label: str) -> None:
         f"{label} CA-14 persona sin historicos",
         code == 200 and d99["contadores"]["total"] == 0 and d99["registros"] == [],
         f"cnt={d99['contadores']}",
+    )
+
+    # FIN-A1-01: Paginación completa de 205 registros (50x4 + 5) sin huecos ni duplicados
+    uids_vistos: list[str] = []
+    sizes: list[int] = []
+    total_reportado = -1
+    for off in (0, 50, 100, 150, 200):
+        c_p, d_p = call_rpc(tokens["admin"], {"p_tipo": "inquilino", "p_id": 205, "p_origen": "todos", "p_limit": 50, "p_offset": off})
+        assert c_p == 200
+        total_reportado = d_p["contadores"]["total"]
+        regs = d_p["registros"]
+        sizes.append(len(regs))
+        uids_vistos.extend([r["uid"] for r in regs])
+    record(
+        f"{label} FIN-A1-01 paginacion 205 sin huecos ni duplicados",
+        total_reportado == 205 and sizes == [50, 50, 50, 50, 5] and len(set(uids_vistos)) == 205,
+        f"total={total_reportado}, sizes={sizes}, unique={len(set(uids_vistos))}",
+    )
+
+    # FIN-A1-02: Detalle exacto de pagos vigentes vs anulados y sustituidos
+    c_d, d_d = call_rpc(tokens["admin"], {"p_tipo": "inquilino", "p_id": 206, "p_origen": "erp"})
+    por_cod = {r["documento_codigo"]: r for r in d_d["registros"]} if c_d == 200 else {}
+    vig = por_cod.get("RIB-A102-VIG", {})
+    anu = por_cod.get("RIB-A102-ANU", {})
+    vig_conc = [c["concepto"] for c in vig.get("conceptos", [])]
+    anu_conc = [c["concepto"] for c in anu.get("conceptos", [])]
+    record(
+        f"{label} FIN-A1-02 conceptos ERP vigente vs anulado",
+        c_d == 200 and vig_conc == ["Luz"] and anu_conc == ["Agua"],
+        f"vig={vig_conc}, anu={anu_conc}",
     )
 
 

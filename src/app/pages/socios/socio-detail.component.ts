@@ -258,11 +258,15 @@ const MOTIVOS_ANULACION = [
                   [loading]="historialUnificadoLoading()"
                   [error]="historialUnificadoError()"
                   [filtro]="filtroHistorial()"
+                  [pagina]="paginaHistorial()"
+                  [tamanoPagina]="tamanoPaginaHistorial"
                   [puedeAnularErp]="authSvc.esAdmin()"
                   [generandoPdfId]="generandoPdfId()"
                   [formatoGenerandoId]="formatoGenerandoId()"
                   [mostrarRealtime]="true"
                   (filtroChange)="onFiltroHistorialChange($event)"
+                  (paginaChange)="onPaginaHistorialChange($event)"
+                  (recargar)="onRecargarHistorial()"
                   (abrirReciboErp)="onAbrirReciboErp($event)"
                   (anularPagoErp)="onAnularPagoErp($event)"
                 />
@@ -868,6 +872,15 @@ export class SocioDetailComponent implements OnDestroy {
   readonly historialUnificadoLoading = signal(false);
   readonly historialUnificadoError   = signal<string | null>(null);
   readonly filtroHistorial           = signal<FiltroOrigenHistorial>('todos');
+  readonly paginaHistorial           = signal<number>(1);
+  readonly tamanoPaginaHistorial     = 50;
+  private historialSeq               = 0;
+  private readonly onVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+      const id = this.socioId();
+      if (id !== null) void this.cargarHistorialUnificado(id);
+    }
+  };
   readonly generandoPdfId     = signal<number | null>(null);
   readonly formatoGenerandoId = signal<FormatoImpresion | null>(null);
 
@@ -934,6 +947,9 @@ export class SocioDetailComponent implements OnDestroy {
   private cleanupRealtime: (() => void) | null = null;
 
   constructor() {
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+    }
     effect(() => {
       const id = this.socioId();
       if (id !== null) {
@@ -946,6 +962,9 @@ export class SocioDetailComponent implements OnDestroy {
 
   ngOnDestroy(): void {
     this.cleanupRealtime?.();
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
   }
 
   private async cargar(id: number): Promise<void> {
@@ -953,6 +972,10 @@ export class SocioDetailComponent implements OnDestroy {
     this.detalle.set(null);
     this.error.set(null);
     this.tab.set('pagos');
+    this.filtroHistorial.set('todos');
+    this.paginaHistorial.set(1);
+    this.historialUnificado.set([]);
+    this.historialContadores.set(CONTADORES_VACIOS);
     this.historial.set([]);
     this.deudas.set([]);
     void this.cargarHistorial(id);
@@ -986,43 +1009,84 @@ export class SocioDetailComponent implements OnDestroy {
   }
 
   private async cargarHistorialUnificado(id: number): Promise<void> {
+    const seq = ++this.historialSeq;
+    const filtro = this.filtroHistorial();
+    const pagina = this.paginaHistorial();
+    const offset = (pagina - 1) * this.tamanoPaginaHistorial;
     this.historialUnificadoLoading.set(true);
     this.historialUnificadoError.set(null);
     try {
-      const unif = await this.historialUnificadoSvc.obtenerHistorial('socio', id, this.filtroHistorial());
+      const unif = await this.historialUnificadoSvc.obtenerHistorial(
+        'socio',
+        id,
+        filtro,
+        this.tamanoPaginaHistorial,
+        offset,
+      );
+      if (
+        seq !== this.historialSeq
+        || this.socioId() !== id
+        || this.filtroHistorial() !== filtro
+        || this.paginaHistorial() !== pagina
+      ) {
+        return;
+      }
       this.historialUnificado.set(unif.registros);
       this.historialContadores.set(unif.contadores);
     } catch (e: unknown) {
+      if (seq !== this.historialSeq) return;
       this.historialUnificadoError.set(e instanceof Error ? e.message : 'Error al cargar historial unificado');
     } finally {
-      this.historialUnificadoLoading.set(false);
+      if (seq === this.historialSeq) {
+        this.historialUnificadoLoading.set(false);
+      }
     }
   }
 
   async onFiltroHistorialChange(filtro: FiltroOrigenHistorial): Promise<void> {
     this.filtroHistorial.set(filtro);
+    this.paginaHistorial.set(1);
     const id = this.socioId();
     if (id === null) return;
-    this.historialUnificadoLoading.set(true);
-    this.historialUnificadoError.set(null);
-    try {
-      const unif = await this.historialUnificadoSvc.obtenerHistorial('socio', id, filtro);
-      this.historialUnificado.set(unif.registros);
-      this.historialContadores.set(unif.contadores);
-    } catch (e: unknown) {
-      this.historialUnificadoError.set(e instanceof Error ? e.message : 'Error al filtrar historial');
-    } finally {
-      this.historialUnificadoLoading.set(false);
-    }
+    await this.cargarHistorialUnificado(id);
   }
 
-  onAbrirReciboErp(ev: AccionReciboErp): void {
-    const pago = this.historial().find(p => p.id === ev.origenId);
+  async onPaginaHistorialChange(pagina: number): Promise<void> {
+    this.paginaHistorial.set(Math.max(1, pagina));
+    const id = this.socioId();
+    if (id === null) return;
+    await this.cargarHistorialUnificado(id);
+  }
+
+  async onRecargarHistorial(): Promise<void> {
+    const id = this.socioId();
+    if (id === null) return;
+    await this.cargarHistorialUnificado(id);
+  }
+
+  async onAbrirReciboErp(ev: AccionReciboErp): Promise<void> {
+    let pago = this.historial().find(p => p.id === ev.origenId) ?? null;
+    if (!pago) {
+      try {
+        pago = await this.pagosSvc.obtenerPagoPorId(ev.origenId);
+      } catch (e: unknown) {
+        this.historialUnificadoError.set(e instanceof Error ? e.message : 'No se pudo cargar el recibo ERP.');
+        return;
+      }
+    }
     if (pago) void this.abrirReciboPdf(pago, ev.formato);
   }
 
-  onAnularPagoErp(origenId: number): void {
-    const pago = this.historial().find(p => p.id === origenId);
+  async onAnularPagoErp(origenId: number): Promise<void> {
+    let pago = this.historial().find(p => p.id === origenId) ?? null;
+    if (!pago) {
+      try {
+        pago = await this.pagosSvc.obtenerPagoPorId(origenId);
+      } catch (e: unknown) {
+        this.historialUnificadoError.set(e instanceof Error ? e.message : 'No se pudo cargar el pago ERP.');
+        return;
+      }
+    }
     if (pago) this.abrirModalAnular(pago);
   }
 

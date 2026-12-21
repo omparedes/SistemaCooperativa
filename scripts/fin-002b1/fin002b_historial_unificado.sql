@@ -250,6 +250,7 @@ BEGIN
         LEFT JOIN public.conceptos c ON c.id = m.concepto_id
         WHERE dp.pago_id = p.id
           AND dp.sustituido_por_version IS NULL
+          AND (p.deleted_at IS NOT NULL OR dp.deleted_at IS NULL)
       ), '[]'::jsonb)                                           AS conceptos
     FROM public.pagos p
     LEFT JOIN public.puestos pu ON pu.id = p.puesto_id

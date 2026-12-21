@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
 import { CommonModule, DecimalPipe } from '@angular/common';
+import { ActivatedRoute } from '@angular/router';
 import * as XLSX from 'xlsx';
 import { AuthService } from '../../../core/services/auth.service';
 import {
@@ -1702,6 +1703,7 @@ import { RecibosHistoricosService } from './recibos-historicos.service';
 })
 export class RecibosHistoricosComponent implements OnInit {
   private readonly svc = inject(RecibosHistoricosService);
+  private readonly route = inject(ActivatedRoute, { optional: true });
   readonly auth = inject(AuthService);
 
   readonly tabs: Array<{ id: 'captura' | 'revision' | 'panel' | 'reporte'; label: string }> = [
@@ -1981,6 +1983,19 @@ export class RecibosHistoricosComponent implements OnInit {
     }
     if (errores.length > 0) {
       this.errorGlobal.set(errores.join(' | '));
+    }
+
+    // FIN-A1-04: Apertura directa e inequívoca por identificador documental (?reciboId=<id>)
+    const reciboIdRaw = this.route?.snapshot?.queryParamMap?.get('reciboId');
+    if (reciboIdRaw !== null && reciboIdRaw !== undefined && reciboIdRaw.trim() !== '') {
+      const parsedId = Number(reciboIdRaw.trim());
+      if (!Number.isInteger(parsedId) || parsedId <= 0) {
+        this.tabActiva.set('revision');
+        this.errorGlobal.set('Identificador de recibo histórico inválido.');
+        return;
+      }
+      this.tabActiva.set('revision');
+      await this.abrirDetalle(parsedId);
     }
   }
 

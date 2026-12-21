@@ -409,41 +409,72 @@ export class PagosService {
 
     if (error) throw new Error(error.message);
 
-    return ((data ?? []) as unknown as PagoHistorialRow[]).map(r => {
-      const pagoAnulado = r.deleted_at !== null;
-      const detalle = (r.detalle ?? [])
-        .filter(d => pagoAnulado || d.deleted_at === null)
-        .map(d => ({
-          monto_aplicado: Number(d.monto_aplicado),
-          concepto:      d.monto_cobrar?.concepto?.nombre ?? 'Concepto eliminado',
-          codigo_puesto: d.monto_cobrar?.puesto?.codigo_puesto ?? null,
-          periodo_anio:  d.monto_cobrar?.periodo_anio ?? 0,
-          periodo_mes:   d.monto_cobrar?.periodo_mes ?? 0,
-          monto_original: Number(d.monto_cobrar?.monto ?? d.monto_aplicado),
-        }));
+    return ((data ?? []) as unknown as PagoHistorialRow[]).map(r => this.mapearPagoHistorial(r));
+  }
 
-      const resumen = resumirPagoConSaldo({
-        monto_total: Number(r.monto_total),
-        metodo_pago: r.metodo_pago,
-        detalle,
-      });
+  /**
+   * Obtiene un pago ERP individual por ID sin depender del límite de 100 filas
+   * del listado legado (FIN-A1-03).
+   */
+  async obtenerPagoPorId(pagoId: number): Promise<PagoHistorial | null> {
+    if (!Number.isInteger(pagoId) || pagoId <= 0) return null;
+    const { data, error } = await this.db
+      .from('pagos')
+      .select(`
+        id, codigo_transaccion, fecha_pago, monto_total, metodo_pago, comprobante,
+        deleted_at, motivo_anulacion,
+        puesto:puestos(codigo_puesto),
+        detalle:detalle_pagos(
+          id, monto_aplicado, deleted_at,
+          monto_cobrar:montos_por_cobrar(
+            monto, periodo_anio, periodo_mes,
+            concepto:conceptos(nombre),
+            puesto:puestos(codigo_puesto)
+          )
+        )
+      `)
+      .eq('id', pagoId)
+      .maybeSingle();
 
-      return {
-        id: r.id,
-        codigo_transaccion: r.codigo_transaccion,
-        fecha_pago: r.fecha_pago,
-        monto_total: resumen.montoCaja,
-        total_aplicado: resumen.totalAplicado,
-        saldo_utilizado: resumen.saldoUtilizado,
-        metodo_pago: r.metodo_pago as MetodoPago,
-        comprobante: r.comprobante,
-        codigo_puesto: r.puesto?.codigo_puesto ?? '—',
-        anulado: pagoAnulado,
-        motivo_anulacion: r.motivo_anulacion,
-        deleted_at: r.deleted_at,
-        detalle,
-      };
+    if (error) throw new Error(error.message);
+    if (!data) return null;
+    return this.mapearPagoHistorial(data as unknown as PagoHistorialRow);
+  }
+
+  private mapearPagoHistorial(r: PagoHistorialRow): PagoHistorial {
+    const pagoAnulado = r.deleted_at !== null;
+    const detalle = (r.detalle ?? [])
+      .filter(d => pagoAnulado || d.deleted_at === null)
+      .map(d => ({
+        monto_aplicado: Number(d.monto_aplicado),
+        concepto:      d.monto_cobrar?.concepto?.nombre ?? 'Concepto eliminado',
+        codigo_puesto: d.monto_cobrar?.puesto?.codigo_puesto ?? null,
+        periodo_anio:  d.monto_cobrar?.periodo_anio ?? 0,
+        periodo_mes:   d.monto_cobrar?.periodo_mes ?? 0,
+        monto_original: Number(d.monto_cobrar?.monto ?? d.monto_aplicado),
+      }));
+
+    const resumen = resumirPagoConSaldo({
+      monto_total: Number(r.monto_total),
+      metodo_pago: r.metodo_pago,
+      detalle,
     });
+
+    return {
+      id: r.id,
+      codigo_transaccion: r.codigo_transaccion,
+      fecha_pago: r.fecha_pago,
+      monto_total: resumen.montoCaja,
+      total_aplicado: resumen.totalAplicado,
+      saldo_utilizado: resumen.saldoUtilizado,
+      metodo_pago: r.metodo_pago as MetodoPago,
+      comprobante: r.comprobante,
+      codigo_puesto: r.puesto?.codigo_puesto ?? '—',
+      anulado: pagoAnulado,
+      motivo_anulacion: r.motivo_anulacion,
+      deleted_at: r.deleted_at,
+      detalle,
+    };
   }
 
   // -------------------------------------------------------------------------

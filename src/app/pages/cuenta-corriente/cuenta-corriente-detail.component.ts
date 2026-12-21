@@ -1,4 +1,4 @@
-import { Component, computed, inject, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, inject, OnDestroy, OnInit, signal, ChangeDetectionStrategy } from '@angular/core';
 import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { CuentaCorrienteService } from './cuenta-corriente.service';
 import { AuthService } from '../../core/services/auth.service';
@@ -398,10 +398,14 @@ type Tab = 'deudas' | 'pagos' | 'ajustes';
                 [loading]="historialUnificadoLoading()"
                 [error]="historialUnificadoError()"
                 [filtro]="filtroHistorial()"
+                [pagina]="paginaHistorial()"
+                [tamanoPagina]="tamanoPaginaHistorial"
                 [puedeAnularErp]="authSvc.esAdmin()"
                 [puedeEditarErp]="authSvc.esAdmin() && capSvc.gestionRecibosHabilitado()"
                 [mostrarPdfErp]="false"
                 (filtroChange)="onFiltroHistorialChange($event)"
+                (paginaChange)="onPaginaHistorialChange($event)"
+                (recargar)="onRecargarHistorial()"
                 (editarPagoErp)="onEditarPagoErp($event)"
                 (anularPagoErp)="onAnularPagoErp($event)"
               />
@@ -944,7 +948,7 @@ type Tab = 'deudas' | 'pagos' | 'ajustes';
     }
   `,
 })
-export class CuentaCorrienteDetailComponent implements OnInit {
+export class CuentaCorrienteDetailComponent implements OnInit, OnDestroy {
   private readonly svc     = inject(CuentaCorrienteService);
   readonly authSvc         = inject(AuthService);
   readonly capSvc          = inject(CapacidadesSistemaService);
@@ -969,6 +973,14 @@ export class CuentaCorrienteDetailComponent implements OnInit {
   readonly historialUnificadoLoading = signal(false);
   readonly historialUnificadoError   = signal<string | null>(null);
   readonly filtroHistorial           = signal<FiltroOrigenHistorial>('todos');
+  readonly paginaHistorial           = signal<number>(1);
+  readonly tamanoPaginaHistorial     = 50;
+  private historialSeq               = 0;
+  private readonly onVisibilityChange = () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'visible' && this.personaId) {
+      void this.cargarHistorialUnificado();
+    }
+  };
   readonly tab          = signal<Tab>('deudas');
   readonly conceptos    = signal<{ id: number; nombre: string }[]>([]);
 
@@ -1152,7 +1164,18 @@ export class CuentaCorrienteDetailComponent implements OnInit {
       void this.router.navigate(['/cuenta-corriente']);
       return;
     }
+    this.filtroHistorial.set('todos');
+    this.paginaHistorial.set(1);
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this.onVisibilityChange);
+    }
     await Promise.all([this.cargarDetalle(), this.cargarConceptos()]);
+  }
+
+  ngOnDestroy(): void {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    }
   }
 
   private async cargarDetalle(): Promise<void> {
@@ -1197,35 +1220,83 @@ export class CuentaCorrienteDetailComponent implements OnInit {
   }
 
   private async cargarHistorialUnificado(): Promise<void> {
+    const seq = ++this.historialSeq;
+    const tipo = this.tipo;
+    const personaId = this.personaId;
+    const filtro = this.filtroHistorial();
+    const pagina = this.paginaHistorial();
+    const offset = (pagina - 1) * this.tamanoPaginaHistorial;
     this.historialUnificadoLoading.set(true);
     this.historialUnificadoError.set(null);
     try {
       const unif = await this.historialUnificadoSvc.obtenerHistorial(
-        this.tipo,
-        this.personaId,
-        this.filtroHistorial(),
+        tipo,
+        personaId,
+        filtro,
+        this.tamanoPaginaHistorial,
+        offset,
       );
+      if (
+        seq !== this.historialSeq
+        || this.tipo !== tipo
+        || this.personaId !== personaId
+        || this.filtroHistorial() !== filtro
+        || this.paginaHistorial() !== pagina
+      ) {
+        return;
+      }
       this.historialUnificado.set(unif.registros);
       this.historialContadores.set(unif.contadores);
     } catch (e: unknown) {
+      if (seq !== this.historialSeq) return;
       this.historialUnificadoError.set(e instanceof Error ? e.message : 'Error al cargar historial unificado');
     } finally {
-      this.historialUnificadoLoading.set(false);
+      if (seq === this.historialSeq) {
+        this.historialUnificadoLoading.set(false);
+      }
     }
   }
 
   async onFiltroHistorialChange(filtro: FiltroOrigenHistorial): Promise<void> {
     this.filtroHistorial.set(filtro);
+    this.paginaHistorial.set(1);
     await this.cargarHistorialUnificado();
   }
 
+  async onPaginaHistorialChange(pagina: number): Promise<void> {
+    this.paginaHistorial.set(Math.max(1, pagina));
+    await this.cargarHistorialUnificado();
+  }
+
+  async onRecargarHistorial(): Promise<void> {
+    await this.cargarHistorialUnificado();
+  }
+
+  private resolverPagoResumenErp(origenId: number): PagoResumen | null {
+    const existente = this.detalle()?.pagos.find(p => p.id === origenId);
+    if (existente) return existente;
+    const reg = this.historialUnificado().find(r => r.origen === 'ERP' && r.origen_id === origenId);
+    if (!reg) return null;
+    return {
+      id: reg.origen_id,
+      codigo_transaccion: reg.documento_codigo,
+      fecha_pago: reg.fecha_efectiva,
+      monto_total: reg.importe,
+      metodo_pago: reg.metodo_pago,
+      comprobante: reg.referencia_bancaria ?? undefined,
+      anulado: reg.anulado,
+      motivo_anulacion: reg.motivo_anulacion ?? undefined,
+      detalle: reg.conceptos.map(c => ({ concepto: c.concepto, monto_aplicado: c.monto })),
+    };
+  }
+
   onEditarPagoErp(origenId: number): void {
-    const pg = this.detalle()?.pagos.find(p => p.id === origenId);
+    const pg = this.resolverPagoResumenErp(origenId);
     if (pg) this.abrirEditarPago(pg);
   }
 
   onAnularPagoErp(origenId: number): void {
-    const pg = this.detalle()?.pagos.find(p => p.id === origenId);
+    const pg = this.resolverPagoResumenErp(origenId);
     if (pg) this.confirmarAnularPago(pg);
   }
 

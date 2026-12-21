@@ -1,5 +1,5 @@
 import { CommonModule, DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { RouterModule } from '@angular/router';
 import {
   CONTADORES_VACIOS,
@@ -79,6 +79,13 @@ export const LEYENDA_COPIA_HISTORICA = 'COPIA DE REGISTRO HISTÓRICO — NO ES R
           <span class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
             Históricos: {{ contadores().historicos_total }}
           </span>
+          <button type="button"
+                  (click)="recargar.emit()"
+                  [disabled]="loading()"
+                  title="Actualizar historial unificado"
+                  class="inline-flex items-center gap-1 rounded-md border border-gray-200 bg-white px-2 py-0.5 text-[11px] font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+            ↻ Actualizar
+          </button>
         </div>
       </div>
 
@@ -290,7 +297,7 @@ export const LEYENDA_COPIA_HISTORICA = 'COPIA DE REGISTRO HISTÓRICO — NO ES R
                           {{ imprimiendoHistoricoId() === r.origen_id ? 'Generando...' : 'Copia PDF' }}
                         </button>
                         <a [routerLink]="['/pagos/recibos-historicos']"
-                           [queryParams]="{ q: r.documento_codigo }"
+                           [queryParams]="{ reciboId: r.origen_id }"
                            title="Abrir en módulo de Recibos Históricos"
                            class="inline-flex items-center px-2 py-1.5 rounded-lg border border-gray-200 dark:border-gray-600 text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700 transition text-xs">
                           Módulo
@@ -303,6 +310,31 @@ export const LEYENDA_COPIA_HISTORICA = 'COPIA DE REGISTRO HISTÓRICO — NO ES R
             </tbody>
           </table>
         </div>
+
+        @if (totalFiltrado() > 0) {
+          <div class="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-100 pt-3 text-xs text-gray-600 dark:border-gray-700 dark:text-gray-400">
+            <span>
+              Mostrando {{ rangoDesde() }}–{{ rangoHasta() }} de {{ totalFiltrado() }} registros
+            </span>
+            <div class="flex items-center gap-1.5">
+              <button type="button"
+                      (click)="irPagina(pagina() - 1)"
+                      [disabled]="pagina() <= 1 || loading()"
+                      class="rounded-md border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+                Anterior
+              </button>
+              <span class="px-2 font-medium text-gray-700 dark:text-gray-300">
+                Página {{ pagina() }} de {{ totalPaginas() }}
+              </span>
+              <button type="button"
+                      (click)="irPagina(pagina() + 1)"
+                      [disabled]="pagina() >= totalPaginas() || loading()"
+                      class="rounded-md border border-gray-200 bg-white px-2.5 py-1 font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700">
+                Siguiente
+              </button>
+            </div>
+          </div>
+        }
       }
     </div>
 
@@ -423,7 +455,7 @@ export const LEYENDA_COPIA_HISTORICA = 'COPIA DE REGISTRO HISTÓRICO — NO ES R
                 Imprimir Copia PDF
               </button>
               <a [routerLink]="['/pagos/recibos-historicos']"
-                 [queryParams]="{ q: dh.documento_codigo }"
+                 [queryParams]="{ reciboId: dh.origen_id }"
                  (click)="cerrarDetalleHistorico()"
                  class="rounded-lg border border-gray-300 dark:border-gray-600 px-3 py-2 text-xs font-semibold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700">
                 Abrir en Recibos Históricos
@@ -447,6 +479,8 @@ export class HistorialUnificadoPanelComponent {
   readonly loading = input<boolean>(false);
   readonly error = input<string | null>(null);
   readonly filtro = input<FiltroOrigenHistorial>('todos');
+  readonly pagina = input<number>(1);
+  readonly tamanoPagina = input<number>(50);
   readonly puedeAnularErp = input<boolean>(false);
   readonly puedeEditarErp = input<boolean>(false);
   readonly mostrarPdfErp = input<boolean>(true);
@@ -455,9 +489,40 @@ export class HistorialUnificadoPanelComponent {
   readonly mostrarRealtime = input<boolean>(false);
 
   readonly filtroChange = output<FiltroOrigenHistorial>();
+  readonly paginaChange = output<number>();
+  readonly recargar = output<void>();
   readonly abrirReciboErp = output<AccionReciboErp>();
   readonly anularPagoErp = output<number>();
   readonly editarPagoErp = output<number>();
+
+  readonly totalFiltrado = computed(() => {
+    const c = this.contadores();
+    const f = this.filtro();
+    if (f === 'erp') return c.erp_total;
+    if (f === 'historico') return c.historicos_total;
+    return c.total;
+  });
+
+  readonly totalPaginas = computed(() =>
+    Math.max(1, Math.ceil(this.totalFiltrado() / Math.max(1, this.tamanoPagina()))),
+  );
+
+  readonly rangoDesde = computed(() => {
+    if (this.totalFiltrado() === 0 || this.registros().length === 0) return 0;
+    return (Math.max(1, this.pagina()) - 1) * Math.max(1, this.tamanoPagina()) + 1;
+  });
+
+  readonly rangoHasta = computed(() => {
+    if (this.rangoDesde() === 0) return 0;
+    return Math.min(this.totalFiltrado(), this.rangoDesde() + this.registros().length - 1);
+  });
+
+  irPagina(nueva: number): void {
+    const p = Math.max(1, Math.min(nueva, this.totalPaginas()));
+    if (p !== this.pagina()) {
+      this.paginaChange.emit(p);
+    }
+  }
 
   readonly detalleHistorico = signal<RegistroHistorialUnificado | null>(null);
   readonly imprimiendoHistoricoId = signal<number | null>(null);
