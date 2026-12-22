@@ -26,11 +26,30 @@ export interface AppVersionMetadata {
 }
 
 export const APP_VERSION_DATA: AppVersionMetadata = {
-  versionActual: '2.6.2',
+  versionActual: '2.6.3',
   fechaActualizacion: 'Diciembre 2026',
   ambiente: 'Producción',
   arquitectura: 'Angular 22 Standalone · Supabase PostgreSQL 17 · Tailwind CSS v4',
   historial: [
+    {
+      version: '2.6.3',
+      fecha: '21/12/2026',
+      titulo: 'FIN-002B.1: Historial unificado de socios e inquilinos',
+      tipo: 'Parche',
+      resumenAdministrativo: [
+        'Historial paginado de pagos ERP y registros documentales en Padrón y Gestión Financiera.',
+        'Filtros por origen, navegación al recibo histórico exacto y copias documentales con marca de agua.',
+      ],
+      detallesTecnicos: [{
+        categoria: 'FIN-002B.1',
+        items: [
+          'Control del contexto de identidad y de operaciones pendientes al cambiar de ficha.',
+          'RPC de consulta public.rpc_historial_unificado_persona sin una nueva migración numerada.',
+        ],
+      }],
+      commits: ['53590d2'],
+      migraciones: [],
+    },
     {
       version: '2.6.2',
       fecha: '20/12/2026',
