@@ -569,6 +569,63 @@ async function main() {
     const finalTodos = await cdp.waitForText('de 34 registros', 10000);
     record('CA-R2-09', finalTodos, `finalTodos34=${finalTodos}`);
 
+    // 13. CA-R3-01: Padrón de socios 36 -> 205 (GET perfil demorado 2.2s) -> 36
+    await cdp.send('Page.navigate', { url: `${appOrigin}/socios/36` });
+    await cdp.waitForText('SOCIO TRES SEIS', 15000);
+    delayRule = { match: (p) => p.includes('/socios?') && p.includes('id=eq.205'), ms: 2200 };
+    await spaNav('/socios/205');
+    await sleep(250);
+    await spaNav('/socios/36');
+    await cdp.waitForText('SOCIO TRES SEIS', 15000);
+    await sleep(2600);
+    delayRule = null;
+    const socUrl = await cdp.eval('location.pathname');
+    const socHeader = await cdp.eval('(document.querySelector("app-socio-detail aside")?.innerText || "").toUpperCase()');
+    const socOk = socUrl === '/socios/36' && socHeader.includes('SOCIO TRES SEIS') && !socHeader.includes('DOSCIENTOS CINCO');
+    record('CA-R3-01', socOk, `url=${socUrl} has36=${socHeader.includes('SOCIO TRES SEIS')} has205=${socHeader.includes('DOSCIENTOS CINCO')}`);
+
+    // 14. CA-R3-02: Padrón de inquilinos 36 -> 205 (GET perfil demorado 2.2s) -> 36
+    await cdp.send('Page.navigate', { url: `${appOrigin}/inquilinos/36` });
+    await cdp.waitForText('LA ROSA LOPEZ', 15000);
+    delayRule = { match: (p) => p.includes('/inquilinos?') && p.includes('id=eq.205'), ms: 2200 };
+    await spaNav('/inquilinos/205');
+    await sleep(250);
+    await spaNav('/inquilinos/36');
+    await cdp.waitForText('LA ROSA LOPEZ', 15000);
+    await sleep(2600);
+    delayRule = null;
+    const inqUrl = await cdp.eval('location.pathname');
+    const inqHeader = await cdp.eval('(document.querySelector("app-inquilino-detail aside")?.innerText || "").toUpperCase()');
+    const inqOk = inqUrl === '/inquilinos/36' && inqHeader.includes('LA ROSA LOPEZ') && !inqHeader.includes('DOSCIENTOS CINCO');
+    record('CA-R3-02', inqOk, `url=${inqUrl} has36=${inqHeader.includes('LA ROSA LOPEZ')} has205=${inqHeader.includes('DOSCIENTOS CINCO')}`);
+
+    // 15. CA-R3-03: Secuencia A -> B -> A (primera visita a 36 lenta, luego 205, luego 36 rápida)
+    let delayedOnce = false;
+    delayRule = {
+      match: (p) => {
+        if (!delayedOnce && p.includes('/inquilinos?') && p.includes('id=eq.36')) {
+          delayedOnce = true;
+          return true;
+        }
+        return false;
+      },
+      ms: 2200,
+    };
+    await spaNav('/inquilinos/205');
+    await sleep(100);
+    await spaNav('/inquilinos/36'); // visita 1 (lenta)
+    await sleep(150);
+    await spaNav('/inquilinos/205');
+    await sleep(100);
+    await spaNav('/inquilinos/36'); // visita 2 (rápida)
+    await cdp.waitForText('LA ROSA LOPEZ', 15000);
+    await sleep(2500);
+    delayRule = null;
+    const abaUrl = await cdp.eval('location.pathname');
+    const abaHeader = await cdp.eval('(document.querySelector("app-inquilino-detail aside")?.innerText || "").toUpperCase()');
+    const abaOk = abaUrl === '/inquilinos/36' && abaHeader.includes('LA ROSA LOPEZ') && !abaHeader.includes('DOSCIENTOS CINCO');
+    record('CA-R3-03', abaOk, `url=${abaUrl} has36=${abaHeader.includes('LA ROSA LOPEZ')} has205=${abaHeader.includes('DOSCIENTOS CINCO')} delayedFirst=${delayedOnce}`);
+
     fs.writeFileSync(OUT_JSON, JSON.stringify(results, null, 2));
     const failed = results.filter((r) => !r.ok);
     console.log(`\nE2E TOTAL: ${results.length} | PASS: ${results.length - failed.length} | FAIL: ${failed.length}`);

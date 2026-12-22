@@ -445,6 +445,7 @@ export class InquilinoDetailComponent implements OnDestroy {
   readonly filtroHistorial           = signal<FiltroOrigenHistorial>('todos');
   readonly paginaHistorial           = signal<number>(1);
   readonly tamanoPaginaHistorial     = 50;
+  private visitaSeq                  = 0;
   private historialSeq               = 0;
   private accionErpSeq               = 0;
   private modalAnularInquilinoId: number | null = null;
@@ -510,6 +511,9 @@ export class InquilinoDetailComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.visitaSeq++;
+    this.historialSeq++;
+    this.accionErpSeq++;
     this.cleanupRealtime?.();
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
@@ -517,6 +521,7 @@ export class InquilinoDetailComponent implements OnDestroy {
   }
 
   private async cargar(id: number): Promise<void> {
+    const visita = ++this.visitaSeq;
     this.historialSeq++;
     this.accionErpSeq++;
     this.modalAnularAbierto.set(false);
@@ -530,47 +535,59 @@ export class InquilinoDetailComponent implements OnDestroy {
     this.paginaHistorial.set(1);
     this.historialUnificado.set([]);
     this.historialContadores.set(CONTADORES_VACIOS);
+    this.historialUnificadoError.set(null);
     this.historial.set([]);
+    this.historialError.set(null);
     this.deudas.set([]);
+    this.deudasError.set(null);
     this.deudasCargadas.set(false);
-    void this.cargarHistorial(id);
+    void this.cargarHistorial(id, visita);
     try {
       const det = await this.svc.cargarDetalle(id);
+      if (visita !== this.visitaSeq) return;
       this.detalle.set(det);
 
       // Preload debts so totalDeuda() and the tab count badge are accurate immediately
       const puestoId = det.arriendo_vigente?.puesto.id ?? det.almacenes_vigentes?.[0]?.id ?? null;
-      void this.cargarDeudas(puestoId);
+      void this.cargarDeudas(puestoId, visita);
 
       this.cleanupRealtime = this.pagosSvc.suscribirCambiosDePagos(
         id, 'inquilino', () => {
-          void this.cargarHistorial(id);
-          void this.cargarDeudas(puestoId);
+          if (visita !== this.visitaSeq) return;
+          void this.cargarHistorial(id, visita);
+          void this.cargarDeudas(puestoId, visita);
         },
       );
     } catch (e: unknown) {
+      if (visita !== this.visitaSeq) return;
       this.error.set(e instanceof Error ? e.message : 'Error al cargar el detalle');
       this.historialLoading.set(false);
     } finally {
-      this.loading.set(false);
+      if (visita === this.visitaSeq) {
+        this.loading.set(false);
+      }
     }
   }
 
-  private async cargarHistorial(id: number): Promise<void> {
+  private async cargarHistorial(id: number, visita = this.visitaSeq): Promise<void> {
     this.historialLoading.set(true);
     this.historialError.set(null);
-    void this.cargarHistorialUnificado(id);
+    void this.cargarHistorialUnificado(id, visita);
     try {
       const lista = await this.pagosSvc.obtenerHistorialPorPagador(id, 'inquilino');
+      if (visita !== this.visitaSeq) return;
       this.historial.set(lista);
     } catch (e: unknown) {
+      if (visita !== this.visitaSeq) return;
       this.historialError.set(e instanceof Error ? e.message : 'Error al cargar historial');
     } finally {
-      this.historialLoading.set(false);
+      if (visita === this.visitaSeq) {
+        this.historialLoading.set(false);
+      }
     }
   }
 
-  private async cargarHistorialUnificado(id: number): Promise<void> {
+  private async cargarHistorialUnificado(id: number, visita = this.visitaSeq): Promise<void> {
     const seq = ++this.historialSeq;
     const filtro = this.filtroHistorial();
     const pagina = this.paginaHistorial();
@@ -586,7 +603,8 @@ export class InquilinoDetailComponent implements OnDestroy {
         offset,
       );
       if (
-        seq !== this.historialSeq
+        visita !== this.visitaSeq
+        || seq !== this.historialSeq
         || this.inquilinoId() !== id
         || this.filtroHistorial() !== filtro
         || this.paginaHistorial() !== pagina
@@ -596,10 +614,10 @@ export class InquilinoDetailComponent implements OnDestroy {
       this.historialUnificado.set(unif.registros);
       this.historialContadores.set(unif.contadores);
     } catch (e: unknown) {
-      if (seq !== this.historialSeq) return;
+      if (visita !== this.visitaSeq || seq !== this.historialSeq) return;
       this.historialUnificadoError.set(e instanceof Error ? e.message : 'Error al cargar historial unificado');
     } finally {
-      if (seq === this.historialSeq) {
+      if (visita === this.visitaSeq && seq === this.historialSeq) {
         this.historialUnificadoLoading.set(false);
       }
     }
@@ -671,17 +689,22 @@ export class InquilinoDetailComponent implements OnDestroy {
     void this.cargarDeudas(puestoId);
   }
 
-  private async cargarDeudas(puestoId: number | null): Promise<void> {
+  private async cargarDeudas(puestoId: number | null, visita = this.visitaSeq): Promise<void> {
+    const id = this.inquilinoId();
     this.deudasLoading.set(true);
     this.deudasError.set(null);
     try {
-      const lista = await this.pagosSvc.cargarDeudasPuesto(puestoId, this.inquilinoId() ?? undefined, 'inquilino');
+      const lista = await this.pagosSvc.cargarDeudasPuesto(puestoId, id ?? undefined, 'inquilino');
+      if (visita !== this.visitaSeq || this.inquilinoId() !== id) return;
       this.deudas.set(lista);
       this.deudasCargadas.set(true);
     } catch (e: unknown) {
+      if (visita !== this.visitaSeq || this.inquilinoId() !== id) return;
       this.deudasError.set(e instanceof Error ? e.message : 'Error al cargar deudas');
     } finally {
-      this.deudasLoading.set(false);
+      if (visita === this.visitaSeq && this.inquilinoId() === id) {
+        this.deudasLoading.set(false);
+      }
     }
   }
 

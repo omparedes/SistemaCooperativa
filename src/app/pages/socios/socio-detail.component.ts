@@ -874,6 +874,7 @@ export class SocioDetailComponent implements OnDestroy {
   readonly filtroHistorial           = signal<FiltroOrigenHistorial>('todos');
   readonly paginaHistorial           = signal<number>(1);
   readonly tamanoPaginaHistorial     = 50;
+  private visitaSeq                  = 0;
   private historialSeq               = 0;
   private accionErpSeq               = 0;
   private modalAnularSocioId: number | null = null;
@@ -965,6 +966,9 @@ export class SocioDetailComponent implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.visitaSeq++;
+    this.historialSeq++;
+    this.accionErpSeq++;
     this.cleanupRealtime?.();
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', this.onVisibilityChange);
@@ -972,11 +976,15 @@ export class SocioDetailComponent implements OnDestroy {
   }
 
   private async cargar(id: number): Promise<void> {
+    const visita = ++this.visitaSeq;
     this.historialSeq++;
     this.accionErpSeq++;
     this.modalAnularAbierto.set(false);
     this.pagoAAnular.set(null);
     this.modalAnularSocioId = null;
+    this.modalBeneficioAbierto.set(false);
+    this.modalEliminarBeneficioAbierto.set(false);
+    this.beneficioAEliminar.set(null);
     this.loading.set(true);
     this.detalle.set(null);
     this.error.set(null);
@@ -985,39 +993,58 @@ export class SocioDetailComponent implements OnDestroy {
     this.paginaHistorial.set(1);
     this.historialUnificado.set([]);
     this.historialContadores.set(CONTADORES_VACIOS);
+    this.historialUnificadoError.set(null);
     this.historial.set([]);
+    this.historialError.set(null);
     this.deudas.set([]);
-    void this.cargarHistorial(id);
+    this.deudasError.set(null);
+    this.dietas.set([]);
+    this.dietasError.set(null);
+    this.provisionSocial.set([]);
+    this.provisionSocialError.set(null);
+    this.errorCargo.set(null);
+    void this.cargarHistorial(id, visita);
     try {
       const det = await this.svc.cargarDetalle(id);
+      if (visita !== this.visitaSeq) return;
       this.detalle.set(det);
 
       this.cleanupRealtime = this.pagosSvc.suscribirCambiosDePagos(
-        id, 'socio', () => void this.cargarHistorial(id),
+        id, 'socio', () => {
+          if (visita !== this.visitaSeq) return;
+          void this.cargarHistorial(id, visita);
+        },
       );
     } catch (e: unknown) {
+      if (visita !== this.visitaSeq) return;
       this.error.set(e instanceof Error ? e.message : 'Error al cargar el detalle');
       this.historialLoading.set(false);
     } finally {
-      this.loading.set(false);
+      if (visita === this.visitaSeq) {
+        this.loading.set(false);
+      }
     }
   }
 
-  private async cargarHistorial(id: number): Promise<void> {
+  private async cargarHistorial(id: number, visita = this.visitaSeq): Promise<void> {
     this.historialLoading.set(true);
     this.historialError.set(null);
-    void this.cargarHistorialUnificado(id);
+    void this.cargarHistorialUnificado(id, visita);
     try {
       const lista = await this.pagosSvc.obtenerHistorialPorPagador(id, 'socio');
+      if (visita !== this.visitaSeq) return;
       this.historial.set(lista);
     } catch (e: unknown) {
+      if (visita !== this.visitaSeq) return;
       this.historialError.set(e instanceof Error ? e.message : 'Error al cargar historial');
     } finally {
-      this.historialLoading.set(false);
+      if (visita === this.visitaSeq) {
+        this.historialLoading.set(false);
+      }
     }
   }
 
-  private async cargarHistorialUnificado(id: number): Promise<void> {
+  private async cargarHistorialUnificado(id: number, visita = this.visitaSeq): Promise<void> {
     const seq = ++this.historialSeq;
     const filtro = this.filtroHistorial();
     const pagina = this.paginaHistorial();
@@ -1033,7 +1060,8 @@ export class SocioDetailComponent implements OnDestroy {
         offset,
       );
       if (
-        seq !== this.historialSeq
+        visita !== this.visitaSeq
+        || seq !== this.historialSeq
         || this.socioId() !== id
         || this.filtroHistorial() !== filtro
         || this.paginaHistorial() !== pagina
@@ -1043,10 +1071,10 @@ export class SocioDetailComponent implements OnDestroy {
       this.historialUnificado.set(unif.registros);
       this.historialContadores.set(unif.contadores);
     } catch (e: unknown) {
-      if (seq !== this.historialSeq) return;
+      if (visita !== this.visitaSeq || seq !== this.historialSeq) return;
       this.historialUnificadoError.set(e instanceof Error ? e.message : 'Error al cargar historial unificado');
     } finally {
-      if (seq === this.historialSeq) {
+      if (visita === this.visitaSeq && seq === this.historialSeq) {
         this.historialUnificadoLoading.set(false);
       }
     }
@@ -1121,36 +1149,45 @@ export class SocioDetailComponent implements OnDestroy {
     void this.cargarDeudas(id);
   }
 
-  private async cargarDeudas(socioId: number): Promise<void> {
+  private async cargarDeudas(socioId: number, visita = this.visitaSeq): Promise<void> {
     this.deudasLoading.set(true);
     this.deudasError.set(null);
     try {
       const lista = await this.svc.cargarDeudasVigentes(socioId);
+      if (visita !== this.visitaSeq || this.socioId() !== socioId) return;
       this.deudas.set(lista);
     } catch (e: unknown) {
+      if (visita !== this.visitaSeq || this.socioId() !== socioId) return;
       this.deudasError.set(e instanceof Error ? e.message : 'Error al cargar deudas');
     } finally {
-      this.deudasLoading.set(false);
+      if (visita === this.visitaSeq && this.socioId() === socioId) {
+        this.deudasLoading.set(false);
+      }
     }
   }
 
   async onToggleCargo(cargo: 'admin' | 'prev_social'): Promise<void> {
     const d = this.detalle();
     const id = this.socioId();
+    const visita = this.visitaSeq;
     if (!d || !id || this.togglingCargo() === cargo) return;
     this.togglingCargo.set(cargo);
     this.errorCargo.set(null);
     const nuevoValor = cargo === 'admin' ? !d.cobro_admin_activo : !d.cobro_prev_social_activo;
     try {
       await this.svc.toggleCargoSocio(id, cargo, nuevoValor);
+      if (visita !== this.visitaSeq || this.socioId() !== id) return;
       const patch = cargo === 'admin'
         ? { cobro_admin_activo: nuevoValor }
         : { cobro_prev_social_activo: nuevoValor };
       this.detalle.update(s => s ? { ...s, ...patch } : s);
     } catch (e: unknown) {
+      if (visita !== this.visitaSeq || this.socioId() !== id) return;
       this.errorCargo.set(e instanceof Error ? e.message : 'Error al cambiar configuración');
     } finally {
-      this.togglingCargo.set(null);
+      if (visita === this.visitaSeq && this.socioId() === id) {
+        this.togglingCargo.set(null);
+      }
     }
   }
 
@@ -1186,16 +1223,21 @@ export class SocioDetailComponent implements OnDestroy {
       return;
     }
 
+    const visita = this.visitaSeq;
     this.anulando.set(true);
     this.errorAnulacion.set(null);
     try {
       await this.pagosSvc.anularPago(pago.id, motivo);
+      if (visita !== this.visitaSeq || this.socioId() !== id) return;
       this.cerrarModalAnular(true);
-      await Promise.all([this.cargarHistorial(id), this.cargarDeudas(id)]);
+      await Promise.all([this.cargarHistorial(id, visita), this.cargarDeudas(id, visita)]);
     } catch (e: unknown) {
+      if (visita !== this.visitaSeq || this.socioId() !== id) return;
       this.errorAnulacion.set(e instanceof Error ? e.message : 'Error al anular el pago');
     } finally {
-      this.anulando.set(false);
+      if (visita === this.visitaSeq && this.socioId() === id) {
+        this.anulando.set(false);
+      }
     }
   }
 
@@ -1254,31 +1296,41 @@ export class SocioDetailComponent implements OnDestroy {
 
   async cargarDietasTab(): Promise<void> {
     const id = this.socioId();
+    const visita = this.visitaSeq;
     if (!id) return;
     this.dietasLoading.set(true);
     this.dietasError.set(null);
     try {
       const lista = await this.beneficiosSvc.obtenerPorSocio(id, 'dieta');
+      if (visita !== this.visitaSeq || this.socioId() !== id) return;
       this.dietas.set(lista);
     } catch (e: any) {
+      if (visita !== this.visitaSeq || this.socioId() !== id) return;
       this.dietasError.set(e.message || 'Error al cargar dietas');
     } finally {
-      this.dietasLoading.set(false);
+      if (visita === this.visitaSeq && this.socioId() === id) {
+        this.dietasLoading.set(false);
+      }
     }
   }
 
   async cargarProvisionSocialTab(): Promise<void> {
     const id = this.socioId();
+    const visita = this.visitaSeq;
     if (!id) return;
     this.provisionSocialLoading.set(true);
     this.provisionSocialError.set(null);
     try {
       const lista = await this.beneficiosSvc.obtenerPorSocio(id, 'provision_social');
+      if (visita !== this.visitaSeq || this.socioId() !== id) return;
       this.provisionSocial.set(lista);
     } catch (e: any) {
+      if (visita !== this.visitaSeq || this.socioId() !== id) return;
       this.provisionSocialError.set(e.message || 'Error al cargar provisión social');
     } finally {
-      this.provisionSocialLoading.set(false);
+      if (visita === this.visitaSeq && this.socioId() === id) {
+        this.provisionSocialLoading.set(false);
+      }
     }
   }
 
