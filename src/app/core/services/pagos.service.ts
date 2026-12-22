@@ -495,13 +495,13 @@ export class PagosService {
     const userId = authData.user?.id;
     if (!userId) throw new Error('Usuario no autenticado');
 
-    const { error } = await this.db.rpc('anular_pago', {
+    const { error, status } = await this.db.rpc('anular_pago', {
       p_pago_id:    pagoId,
       p_motivo:     motivo,
       p_usuario_id: userId,
     });
 
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
   }
 
   // -------------------------------------------------------------------------

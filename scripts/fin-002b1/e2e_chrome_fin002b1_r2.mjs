@@ -26,6 +26,7 @@ const PROD_SUPA_URL = 'https://sucnpjawtpattgkatqqn.supabase.co';
 const FIN002B_SQL = path.join(REPO, 'scripts/fin-002b1/fin002b_historial_unificado.sql');
 const FIN002B_RB_SQL = path.join(REPO, 'scripts/fin-002b1/fin002b_historial_unificado_rollback.sql');
 const OUT_JSON = path.join(REPO, 'scripts/fin-002b1/e2e_chrome_r2_results.json');
+const SOLO_R4 = process.argv.includes('--r4-only');
 
 const SUFFIX = crypto.randomBytes(4).toString('hex');
 const NET = `sigcoop-r2e2e-net-${SUFFIX}`;
@@ -126,7 +127,7 @@ class CDP {
   async waitForText(substr, timeoutMs = 15000) {
     const t0 = Date.now();
     while (Date.now() - t0 < timeoutMs) {
-      const ok = await this.eval(`document.body.innerText.includes(${JSON.stringify(substr)})`);
+      const ok = await this.eval(`document.body?.innerText.includes(${JSON.stringify(substr)})`);
       if (ok) return true;
       await sleep(150);
     }
@@ -158,6 +159,108 @@ const MIME = {
   '.ttf': 'font/ttf',
 };
 
+async function comprobarCicloPadron({ cdp, appOrigin, spaNav, reqLog, record, retener }) {
+  const panel = 'app-historial-unificado-panel';
+  const wait = async (expression) => {
+    for (let i = 0; i < 80; i++) {
+      try { if (await cdp.eval(expression)) return true; } catch { /* DOM durante transición */ }
+      await sleep(100);
+    }
+    return false;
+  };
+  const profile = (type, dni) => wait(`document.querySelector('app-${type}-detail aside')?.innerText.includes('${dni}')`);
+  const navigate = (route) => cdp.send('Page.navigate', { url: appOrigin + route });
+  const run = async (id, test) => {
+    try { await test(); } catch (error) { record(id, false, error.message); }
+  };
+  const requireState = (ok, detail) => { if (!ok) throw new Error(detail); };
+  const adminSwitch = `[...document.querySelectorAll('app-socio-detail p')]
+    .find(p => p.textContent.trim() === 'Gastos Administrativos')?.parentElement?.parentElement?.querySelector('button')`;
+  await run('CA-R4-01', async () => {
+    await navigate('/socios/205');
+    requireState(await profile('socio', '90000205'), 'No se cargó el socio 205');
+    requireState(await cdp.clickText('[role=tab]', 'Configuración'), 'Falta Configuración');
+    const held = retener('/rpc/toggle_cargo_socio');
+    try {
+      await cdp.eval(`(${adminSwitch}).click()`);
+      const entry = await held.arribo();
+      await spaNav('/socios/36');
+      requireState(await profile('socio', '90000036'), 'No se cargó el socio 36');
+      await cdp.clickText('[role=tab]', 'Configuración');
+      const independent = await cdp.eval(`!!(${adminSwitch}) && !(${adminSwitch}).disabled`);
+      const status = await held.liberar();
+      const enabled = await wait(`!!(${adminSwitch}) && !(${adminSwitch}).disabled`);
+      const source = JSON.parse(entry.body).p_socio_id;
+      record('CA-R4-01', source === 205 && status === 200 && independent && enabled,
+        JSON.stringify({ origen: source, http: status, nuevaFichaOperativa: independent, habilitadoAlFinal: enabled }));
+    } finally { await held.liberar(); }
+  });
+
+  await run('CA-R4-02', async () => {
+    await navigate('/socios/205');
+    requireState(await profile('socio', '90000205'), 'No se cargó el socio 205');
+    const held = retener('/rpc/rpc_caja_cargar_deudas');
+    try {
+      await cdp.clickText('[role=tab]', 'Deudas');
+      await held.arribo();
+      await spaNav('/socios/36');
+      requireState(await profile('socio', '90000036'), 'No se cargó el socio 36');
+      const start = reqLog.length;
+      await cdp.clickText('[role=tab]', 'Deudas');
+      const loaded = await wait(`document.querySelector('app-socio-detail')?.innerText.includes('Deuda exclusiva R4')`);
+      const status = await held.liberar();
+      await sleep(180);
+      const retained = await cdp.eval(`document.querySelector('app-socio-detail')?.innerText.includes('Deuda exclusiva R4')`);
+      const calls = reqLog.slice(start).filter(e => e.path === '/rpc/rpc_caja_cargar_deudas');
+      record('CA-R4-02', status === 200 && loaded && retained && calls.length === 1
+        && calls[0].status === 200 && JSON.parse(calls[0].body).p_persona_id === 36,
+        JSON.stringify({ httpAnterior: status, consultasNuevaFicha: calls.length, datos36: loaded, datosTrasLiberar: retained }));
+    } finally { await held.liberar(); }
+  });
+
+  const dialog = `[...document.querySelectorAll('h3')].find(h => h.textContent.trim() === 'Anular Recibo')?.closest('.overflow-hidden')`;
+  const confirm = `[...(${dialog})?.querySelectorAll('button') || []].find(b => b.innerText.includes('Confirmar Anulación'))`;
+  const open = async () => {
+    requireState(await wait(`Array.from(document.querySelectorAll('${panel} tbody button')).some(b => b.innerText.trim()==='Anular')`), 'Falta pago anulable');
+    requireState(await cdp.clickText(`${panel} tbody button`, 'Anular'), 'Falta acción Anular');
+    requireState(await wait(`!!(${dialog})`), 'Falta modal de anulación');
+    await cdp.clickText('button', 'Monto incorrecto');
+  };
+  for (const [id, type, segment, dni] of [
+    ['CA-R4-03', 'socio', 'socios', '90000036'],
+    ['CA-R4-04', 'inquilino', 'inquilinos', '00000036'],
+  ]) {
+    await run(id, async () => {
+      await navigate(`/${segment}/205`);
+      requireState(await profile(type, type === 'socio' ? '90000205' : '00000205'), 'No se cargó la ficha 205');
+      await open();
+      const held = retener('/rpc/anular_pago', { status: 500, code: 'XX000', message: 'Rechazo sintético R4 de la primera visita' });
+      try {
+        await cdp.eval(`(${confirm}).click()`);
+        const previous = await held.arribo();
+        const start = reqLog.length;
+        await spaNav(`/${segment}/36`);
+        requireState(await profile(type, dni), 'No se cargó la ficha 36');
+        if (type === 'socio') {
+          await spaNav('/socios/205');
+          requireState(await profile(type, '90000205'), 'No se volvió a la ficha 205');
+        }
+        await open();
+        const blocked = await cdp.eval(`!(${confirm}) || (${confirm}).disabled`);
+        if (type === 'socio') await cdp.eval(`(${confirm})?.click()`);
+        const status = await held.liberar();
+        const enabled = await wait(`!!(${confirm}) && !(${confirm}).disabled`);
+        const staleError = await cdp.eval(`(${dialog})?.innerText.includes('Rechazo sintético R4')`);
+        const duplicate = reqLog.slice(start).some(e => e.path === '/rpc/anular_pago');
+        record(id, status === 500 && enabled && !staleError && !duplicate && (type === 'socio' ? blocked : !blocked),
+          JSON.stringify({ pago: JSON.parse(previous.body).p_pago_id, http: status,
+            bloqueoDurante: blocked, habilitadoAlFinal: enabled, errorObsoleto: staleError, duplicado: duplicate }));
+      } finally { await held.liberar(); }
+    });
+  }
+}
+
+
 async function main() {
   let server = null;
   let chromeProc = null;
@@ -166,6 +269,7 @@ async function main() {
   const reqLog = [];
   let delayRule = null; // { match(url, bodyText), ms }
   let pendingDelayed = [];
+  let respuestaRetenida;
 
   try {
     // 0. CA-R2-10: Exact SQL hashes (LF normalized from git blob)
@@ -332,6 +436,9 @@ async function main() {
       SELECT setval('public.recibos_historicos_id_seq', GREATEST((SELECT COALESCE(max(id), 1) FROM public.recibos_historicos), 10));
     `);
 
+    psql(`INSERT INTO public.conceptos(id,nombre,tipo) VALUES (810,'Deuda exclusiva R4','Fijo');
+      INSERT INTO public.montos_por_cobrar (socio_id, concepto_id, periodo_anio, periodo_mes, monto, estado, created_by)
+      VALUES (36,810,2026,3,22,'Pendiente','${adminId}');`);
     // 2. Start loopback HTTP server serving dist + in-memory proxy to local GoTrue/PostgREST
     let appOrigin = '';
     server = http.createServer(async (req, res) => {
@@ -359,14 +466,25 @@ async function main() {
           delete hdrs.host;
           delete hdrs['content-length'];
           hdrs.apikey = anonJwt;
-          const upRes = await fetch(`${targetBase}${targetPath}`, {
+          const retenida = respuestaRetenida?.path === targetPath ? respuestaRetenida : undefined;
+          if (retenida) respuestaRetenida = undefined;
+          const rechazo = retenida?.rechazo;
+          const upRes = rechazo ? null : await fetch(`${targetBase}${targetPath}`, {
             method: req.method,
             headers: hdrs,
             body: ['GET', 'HEAD'].includes(req.method) ? undefined : bodyBuf,
           });
-          const outBuf = Buffer.from(await upRes.arrayBuffer());
-          const outHdrs = { 'Content-Type': upRes.headers.get('content-type') || 'application/json' };
-          res.writeHead(upRes.status, outHdrs);
+          const outBuf = upRes ? Buffer.from(await upRes.arrayBuffer()) : Buffer.from(JSON.stringify(rechazo));
+          entry.status = upRes?.status ?? rechazo.status;
+          const outHdrs = {
+            'Content-Type': upRes?.headers.get('content-type') || 'application/json',
+            'Cache-Control': 'no-store',
+          };
+          if (retenida) {
+            retenida.registrar(entry);
+            await retenida.pausa;
+          }
+          res.writeHead(entry.status, outHdrs);
           res.end(outBuf);
           return;
         }
@@ -413,6 +531,8 @@ async function main() {
     await cdp.connect();
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
+    await cdp.send('Network.enable');
+    await cdp.send('Network.setCacheDisabled', { cacheDisabled: true });
 
     // 4. Sign in via real GoTrue session and inject into localStorage
     const loginRes = await fetch(`${authUrl}/token?grant_type=password`, {
@@ -440,6 +560,48 @@ async function main() {
 
     // Helper: collect all codes on current page
     const getRowCodes = () => cdp.eval(`[...document.querySelectorAll('app-historial-unificado-panel tbody tr')].map(tr => tr.innerText.split('\\t')[2] || tr.innerText.match(/RIB-[A-Z0-9-]+|INQ-\\d+/)?.[0] || '')`);
+
+    const probarR4 = () => comprobarCicloPadron({
+      cdp, appOrigin, spaNav, reqLog, record,
+      retener(path, rechazo) {
+        let registrar;
+        let liberar;
+        const llegada = new Promise(resolve => { registrar = resolve; });
+        const pausa = new Promise(resolve => { liberar = resolve; });
+        const prueba = { path, rechazo, registrar, pausa };
+        respuestaRetenida = prueba;
+        return {
+          async arribo() {
+            let timeout;
+            try {
+              return await Promise.race([llegada, new Promise((_, reject) => {
+                timeout = setTimeout(() => reject(new Error(`No llegó ${path}`)), 7000);
+              })]);
+            } finally { clearTimeout(timeout); }
+          },
+          async liberar() {
+            if (respuestaRetenida === prueba) {
+              respuestaRetenida = undefined;
+              registrar(null);
+            }
+            liberar();
+            return (await llegada)?.status;
+          },
+        };
+      },
+    });
+
+    const informarResultados = () => {
+      fs.writeFileSync(OUT_JSON, JSON.stringify(results, null, 2));
+      const failed = results.filter((r) => !r.ok);
+      console.log(`\nE2E TOTAL: ${results.length} | PASS: ${results.length - failed.length} | FAIL: ${failed.length}`);
+      if (failed.length > 0) process.exitCode = 1;
+    };
+    if (SOLO_R4) {
+      await probarR4();
+      informarResultados();
+      return;
+    }
 
     // 5. CA-R2-01 & CA-R2-02: Traverse 205 records (50+50+50+50+5) on ALL 4 surfaces
     const surfaces = [
@@ -626,10 +788,8 @@ async function main() {
     const abaOk = abaUrl === '/inquilinos/36' && abaHeader.includes('LA ROSA LOPEZ') && !abaHeader.includes('DOSCIENTOS CINCO');
     record('CA-R3-03', abaOk, `url=${abaUrl} has36=${abaHeader.includes('LA ROSA LOPEZ')} has205=${abaHeader.includes('DOSCIENTOS CINCO')} delayedFirst=${delayedOnce}`);
 
-    fs.writeFileSync(OUT_JSON, JSON.stringify(results, null, 2));
-    const failed = results.filter((r) => !r.ok);
-    console.log(`\nE2E TOTAL: ${results.length} | PASS: ${results.length - failed.length} | FAIL: ${failed.length}`);
-    if (failed.length > 0) process.exitCode = 1;
+    await probarR4();
+    informarResultados();
   } finally {
     for (const fn of pendingDelayed) fn();
     if (cdp) await cdp.close();

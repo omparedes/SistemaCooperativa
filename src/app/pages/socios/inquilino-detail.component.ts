@@ -4,6 +4,7 @@ import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { InquilinosService } from '../../core/services/inquilinos.service';
 import { PagosService } from '../../core/services/pagos.service';
+import { PadronEscriturasService } from '../../core/services/padron-escrituras.service';
 import { PdfGeneratorService, ReciboDatos, FormatoImpresion } from '../../core/services/pdf-generator.service';
 import { AuthService } from '../../core/services/auth.service';
 import { InquilinoDetalle } from './inquilino.model';
@@ -411,6 +412,7 @@ export class InquilinoDetailComponent implements OnDestroy {
   private readonly router    = inject(Router);
   private readonly svc       = inject(InquilinosService);
   private readonly pagosSvc  = inject(PagosService);
+  private readonly escrituras = inject(PadronEscriturasService);
   private readonly pdfSvc    = inject(PdfGeneratorService);
   protected readonly authSvc = inject(AuthService);
   private readonly historialUnificadoSvc = inject(HistorialUnificadoService);
@@ -446,6 +448,10 @@ export class InquilinoDetailComponent implements OnDestroy {
   readonly paginaHistorial           = signal<number>(1);
   readonly tamanoPaginaHistorial     = 50;
   private visitaSeq                  = 0;
+  private historialLegadoSeq = 0;
+  private deudasSeq = 0;
+  private pdfSeq = 0;
+  private modalAnularSeq = 0;
   private historialSeq               = 0;
   private accionErpSeq               = 0;
   private modalAnularInquilinoId: number | null = null;
@@ -473,7 +479,10 @@ export class InquilinoDetailComponent implements OnDestroy {
   readonly pagoAAnular         = signal<PagoHistorial | null>(null);
   readonly motivoSeleccionado  = signal('');
   readonly motivoPersonalizado = signal('');
-  readonly anulando            = signal(false);
+  readonly anulando = computed(() => {
+    const pago = this.pagoAAnular();
+    return pago !== null && this.escrituras.anulacionPendiente(pago.id);
+  });
   readonly errorAnulacion      = signal<string | null>(null);
 
   protected readonly MOTIVOS = MOTIVOS_ANULACION;
@@ -526,6 +535,9 @@ export class InquilinoDetailComponent implements OnDestroy {
     this.accionErpSeq++;
     this.modalAnularAbierto.set(false);
     this.pagoAAnular.set(null);
+    this.errorAnulacion.set(null);
+    this.generandoPdfId.set(null);
+    this.formatoGenerandoId.set(null);
     this.modalAnularInquilinoId = null;
     this.loading.set(true);
     this.detalle.set(null);
@@ -539,6 +551,7 @@ export class InquilinoDetailComponent implements OnDestroy {
     this.historial.set([]);
     this.historialError.set(null);
     this.deudas.set([]);
+    this.deudasLoading.set(false);
     this.deudasError.set(null);
     this.deudasCargadas.set(false);
     void this.cargarHistorial(id, visita);
@@ -561,7 +574,6 @@ export class InquilinoDetailComponent implements OnDestroy {
     } catch (e: unknown) {
       if (visita !== this.visitaSeq) return;
       this.error.set(e instanceof Error ? e.message : 'Error al cargar el detalle');
-      this.historialLoading.set(false);
     } finally {
       if (visita === this.visitaSeq) {
         this.loading.set(false);
@@ -570,18 +582,20 @@ export class InquilinoDetailComponent implements OnDestroy {
   }
 
   private async cargarHistorial(id: number, visita = this.visitaSeq): Promise<void> {
+    if (visita !== this.visitaSeq) return;
+    const solicitud = ++this.historialLegadoSeq;
     this.historialLoading.set(true);
     this.historialError.set(null);
     void this.cargarHistorialUnificado(id, visita);
     try {
       const lista = await this.pagosSvc.obtenerHistorialPorPagador(id, 'inquilino');
-      if (visita !== this.visitaSeq) return;
+      if (visita !== this.visitaSeq || solicitud !== this.historialLegadoSeq) return;
       this.historial.set(lista);
     } catch (e: unknown) {
-      if (visita !== this.visitaSeq) return;
+      if (visita !== this.visitaSeq || solicitud !== this.historialLegadoSeq) return;
       this.historialError.set(e instanceof Error ? e.message : 'Error al cargar historial');
     } finally {
-      if (visita === this.visitaSeq) {
+      if (visita === this.visitaSeq && solicitud === this.historialLegadoSeq) {
         this.historialLoading.set(false);
       }
     }
@@ -691,18 +705,20 @@ export class InquilinoDetailComponent implements OnDestroy {
 
   private async cargarDeudas(puestoId: number | null, visita = this.visitaSeq): Promise<void> {
     const id = this.inquilinoId();
+    if (visita !== this.visitaSeq) return;
+    const solicitud = ++this.deudasSeq;
     this.deudasLoading.set(true);
     this.deudasError.set(null);
     try {
       const lista = await this.pagosSvc.cargarDeudasPuesto(puestoId, id ?? undefined, 'inquilino');
-      if (visita !== this.visitaSeq || this.inquilinoId() !== id) return;
+      if (visita !== this.visitaSeq || solicitud !== this.deudasSeq || this.inquilinoId() !== id) return;
       this.deudas.set(lista);
       this.deudasCargadas.set(true);
     } catch (e: unknown) {
-      if (visita !== this.visitaSeq || this.inquilinoId() !== id) return;
+      if (visita !== this.visitaSeq || solicitud !== this.deudasSeq || this.inquilinoId() !== id) return;
       this.deudasError.set(e instanceof Error ? e.message : 'Error al cargar deudas');
     } finally {
-      if (visita === this.visitaSeq && this.inquilinoId() === id) {
+      if (visita === this.visitaSeq && solicitud === this.deudasSeq && this.inquilinoId() === id) {
         this.deudasLoading.set(false);
       }
     }
@@ -726,6 +742,7 @@ export class InquilinoDetailComponent implements OnDestroy {
   // ─── Anulación ─────────────────────────────────────────────────────────────
 
   abrirModalAnular(pago: PagoHistorial): void {
+    this.modalAnularSeq++;
     this.modalAnularInquilinoId = this.inquilinoId();
     this.pagoAAnular.set(pago);
     this.motivoSeleccionado.set('');
@@ -736,6 +753,7 @@ export class InquilinoDetailComponent implements OnDestroy {
 
   cerrarModalAnular(forzar = false): void {
     if (!forzar && this.anulando()) return;
+    this.modalAnularSeq++;
     this.modalAnularAbierto.set(false);
     this.pagoAAnular.set(null);
   }
@@ -746,8 +764,8 @@ export class InquilinoDetailComponent implements OnDestroy {
 
   async confirmarAnulacion(): Promise<void> {
     const pago = this.pagoAAnular();
-    const id   = this.inquilinoId();
-    if (!pago || !id || this.modalAnularInquilinoId !== id) return;
+    const id = this.inquilinoId();
+    if (!pago || !id || this.modalAnularInquilinoId !== id || this.anulando()) return;
 
     const motivo = this.motivoFinal();
     if (!motivo) {
@@ -755,18 +773,23 @@ export class InquilinoDetailComponent implements OnDestroy {
       return;
     }
 
-    this.anulando.set(true);
+    const visita = this.visitaSeq;
+    const modal = this.modalAnularSeq;
+    const vigente = () => visita === this.visitaSeq && modal === this.modalAnularSeq && this.inquilinoId() === id;
     this.errorAnulacion.set(null);
     try {
-      await this.pagosSvc.anularPago(pago.id, motivo);
+      const resultado = await this.escrituras.anularPago(pago.id, motivo, { tipo: 'inquilino', id }, vigente);
+      if (!vigente() || resultado === 'pendiente') return;
+      if (resultado === 'incierta') {
+        this.errorAnulacion.set('No se confirmó la anulación. Pulse Confirmar para verificar su estado en el historial.');
+        return;
+      }
       this.cerrarModalAnular(true);
       const d = this.detalle();
       const puestoId = d?.arriendo_vigente?.puesto.id ?? d?.almacenes_vigentes?.[0]?.id ?? null;
-      await Promise.all([this.cargarHistorial(id), this.cargarDeudas(puestoId)]);
+      await Promise.all([this.cargarHistorial(id, visita), this.cargarDeudas(puestoId, visita)]);
     } catch (e: unknown) {
-      this.errorAnulacion.set(e instanceof Error ? e.message : 'Error al anular el pago');
-    } finally {
-      this.anulando.set(false);
+      if (vigente()) this.errorAnulacion.set(e instanceof Error ? e.message : 'Error al anular el pago');
     }
   }
 
@@ -780,6 +803,10 @@ export class InquilinoDetailComponent implements OnDestroy {
     const d = this.detalle();
     if (!d) return;
 
+    const visita = this.visitaSeq;
+    const solicitud = ++this.pdfSeq;
+    const accion = this.accionErpSeq;
+    const vigente = () => visita === this.visitaSeq && solicitud === this.pdfSeq;
     this.formatoGenerandoId.set(formato);
     this.generandoPdfId.set(pago.id);
     try {
@@ -808,14 +835,17 @@ export class InquilinoDetailComponent implements OnDestroy {
         monto_recibido:  res.montoCaja,
         saldo_utilizado: res.saldoUtilizado,
       };
-      await this.pdfSvc.generarYAbrir(datos, formato);
+      await this.pdfSvc.generarYAbrir(datos, formato, undefined, () => vigente() && accion === this.accionErpSeq);
     } catch (e: unknown) {
+      if (!vigente() || accion !== this.accionErpSeq) return;
       this.historialError.set(
         `No se pudo generar el recibo: ${e instanceof Error ? e.message : 'error desconocido'}`,
       );
     } finally {
-      this.generandoPdfId.set(null);
-      this.formatoGenerandoId.set(null);
+      if (vigente()) {
+        this.generandoPdfId.set(null);
+        this.formatoGenerandoId.set(null);
+      }
     }
   }
 }

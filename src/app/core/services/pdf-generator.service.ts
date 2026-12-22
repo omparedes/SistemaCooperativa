@@ -270,7 +270,12 @@ export class PdfGeneratorService {
   private fontsRegistered = false;
 
   /** Genera el recibo y lo abre en nueva pestaña del navegador. */
-  async generarYAbrir(datos: ReciboDatos, formato?: FormatoImpresion, cfgOverride?: ConfiguracionRecibos): Promise<void> {
+  async generarYAbrir(
+    datos: ReciboDatos,
+    formato?: FormatoImpresion,
+    cfgOverride?: ConfiguracionRecibos,
+    sigueVigente?: () => boolean,
+  ): Promise<void> {
     const cfg = cfgOverride ?? await this.configSvc.cargar();
     const formatoEfectivo = formato ?? cfg.formato_impresion ?? 'A4';
     const logoUrl = formatoEfectivo === 'TICKET_80MM' ? '/images/logo/logo2_mono.png' : '/images/logo/logo2.png';
@@ -278,6 +283,7 @@ export class PdfGeneratorService {
       this.cargarModulo(),
       this.fetchImageAsBase64(logoUrl),
     ]);
+    if (sigueVigente && !sigueVigente()) return;
     await pm.createPdf(this.construirDocumento(datos, cfg, logoB64, formatoEfectivo)).open();
   }
 

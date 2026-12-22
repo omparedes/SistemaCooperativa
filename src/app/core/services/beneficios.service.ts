@@ -1,4 +1,5 @@
 import { inject, Injectable } from '@angular/core';
+import { errorEscrituraCaja } from '../../shared/utils/errores';
 import { SUPABASE_CLIENT } from './supabase.client';
 
 export type TipoBeneficio = 'dieta' | 'provision_social';
@@ -130,7 +131,7 @@ export class BeneficiosService {
     const { data: auth } = await this.db.auth.getUser();
     const userId = auth.user?.id ?? null;
 
-    const { error } = await this.db.from('beneficios_socios').insert({
+    const { error, status } = await this.db.from('beneficios_socios').insert({
       socio_id: beneficio.socio_id,
       tipo: beneficio.tipo,
       fecha,
@@ -140,7 +141,7 @@ export class BeneficiosService {
       created_by: userId,
     });
 
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
   }
 
   /**
@@ -163,7 +164,7 @@ export class BeneficiosService {
       throw new Error('El concepto o motivo es obligatorio.');
     }
 
-    const { error } = await this.db.rpc('rpc_editar_beneficio_socio', {
+    const { error, status } = await this.db.rpc('rpc_editar_beneficio_socio', {
       p_id: id,
       p_socio_id: input.socio_id,
       p_fecha: fecha,
@@ -172,7 +173,7 @@ export class BeneficiosService {
       p_observacion: observacion || null,
     });
 
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
   }
 
   /**
@@ -180,11 +181,21 @@ export class BeneficiosService {
    * Restringido exclusivamente al rol Administrador en backend y con registro en audit_logs.
    */
   async eliminar(id: number, socioId?: number): Promise<void> {
-    const { error } = await this.db.rpc('rpc_eliminar_beneficio_socio', {
+    const { error, status } = await this.db.rpc('rpc_eliminar_beneficio_socio', {
       p_id: id,
       p_socio_id: socioId ?? null,
     });
 
+    if (error) throw errorEscrituraCaja(error, status);
+  }
+
+  async verificarEliminado(id: number, socioId: number): Promise<boolean> {
+    const { data, error } = await this.db.from('beneficios_socios')
+      .select('deleted_at')
+      .eq('id', id)
+      .eq('socio_id', socioId)
+      .maybeSingle();
     if (error) throw new Error(error.message);
+    return data?.deleted_at != null;
   }
 }

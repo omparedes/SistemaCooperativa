@@ -1,4 +1,5 @@
 import { inject, Injectable, signal } from '@angular/core';
+import { errorEscrituraCaja } from '../../shared/utils/errores';
 import { SUPABASE_CLIENT } from './supabase.client';
 import {
   DeudaPendiente,
@@ -256,13 +257,13 @@ export class SociosService {
     activo: boolean,
   ): Promise<void> {
     const { data: auth } = await this.db.auth.getUser();
-    const { error } = await this.db.rpc('toggle_cargo_socio', {
+    const { error, status } = await this.db.rpc('toggle_cargo_socio', {
       p_socio_id: socioId,
       p_cargo:    cargo,
       p_activo:   activo,
       p_usuario:  auth.user?.id ?? null,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw errorEscrituraCaja(error, status);
   }
 
   /**

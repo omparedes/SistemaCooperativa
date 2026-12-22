@@ -4,6 +4,7 @@ import { ActivatedRoute, Router, RouterModule } from '@angular/router';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { SociosService } from '../../core/services/socios.service';
 import { PagosService } from '../../core/services/pagos.service';
+import { PadronEscriturasService } from '../../core/services/padron-escrituras.service';
 import { PdfGeneratorService, ReciboDatos, FormatoImpresion } from '../../core/services/pdf-generator.service';
 import { AuthService } from '../../core/services/auth.service';
 import { DeudaPendiente, SocioDetalle } from './socio.model';
@@ -355,7 +356,7 @@ const MOTIVOS_ANULACION = [
                     </div>
                     <button
                       (click)="onToggleCargo('admin')"
-                      [disabled]="togglingCargo() === 'admin'"
+                      [disabled]="cargoPendiente('admin')"
                       [title]="d.cobro_admin_activo ? 'Desactivar' : 'Activar'"
                       class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed"
                       [ngClass]="d.cobro_admin_activo
@@ -375,7 +376,7 @@ const MOTIVOS_ANULACION = [
                     </div>
                     <button
                       (click)="onToggleCargo('prev_social')"
-                      [disabled]="togglingCargo() === 'prev_social'"
+                      [disabled]="cargoPendiente('prev_social')"
                       [title]="d.cobro_prev_social_activo ? 'Desactivar' : 'Activar'"
                       class="relative inline-flex h-6 w-11 items-center rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-1 disabled:opacity-50 disabled:cursor-not-allowed"
                       [ngClass]="d.cobro_prev_social_activo
@@ -841,6 +842,7 @@ export class SocioDetailComponent implements OnDestroy {
   private readonly router     = inject(Router);
   private readonly svc        = inject(SociosService);
   private readonly pagosSvc   = inject(PagosService);
+  private readonly escrituras = inject(PadronEscriturasService);
   private readonly pdfSvc     = inject(PdfGeneratorService);
   protected readonly authSvc  = inject(AuthService);
   private readonly beneficiosSvc = inject(BeneficiosService);
@@ -875,6 +877,10 @@ export class SocioDetailComponent implements OnDestroy {
   readonly paginaHistorial           = signal<number>(1);
   readonly tamanoPaginaHistorial     = 50;
   private visitaSeq                  = 0;
+  private historialLegadoSeq = 0;
+  private deudasSeq = 0;
+  private pdfSeq = 0;
+  private modalAnularSeq = 0;
   private historialSeq               = 0;
   private accionErpSeq               = 0;
   private modalAnularSocioId: number | null = null;
@@ -893,7 +899,8 @@ export class SocioDetailComponent implements OnDestroy {
   readonly deudasError   = signal<string | null>(null);
 
   // Configuración de cargos
-  readonly togglingCargo = signal<'admin' | 'prev_social' | null>(null);
+  private cargoSeq = 0;
+  private readonly solicitudesCargo = { admin: 0, prev_social: 0 };
   readonly errorCargo    = signal<string | null>(null);
 
   // Estado del modal de anulación
@@ -910,21 +917,34 @@ export class SocioDetailComponent implements OnDestroy {
   readonly modalBeneficioAbierto         = signal(false);
   readonly modalBeneficioTipo            = signal<'dieta' | 'provision_social'>('dieta');
   readonly beneficioEditandoId           = signal<number | null>(null);
-  readonly beneficioGuardando            = signal(false);
+  private beneficioModalSeq = 0;
+  private eliminarBeneficioModalSeq = 0;
+  private beneficioExitoSeq = 0;
+  private dietasSeq = 0;
+  private provisionSocialSeq = 0;
+  readonly beneficioGuardando = computed(() => this.escrituras.estado(this.recursoBeneficio(
+    this.socioId(), this.modalBeneficioTipo(), this.beneficioEditandoId(),
+  )) === 'pendiente');
   readonly beneficioError                = signal<string | null>(null);
   readonly beneficioExito                = signal<string | null>(null);
   beneficioForm = { fecha: '', monto: 0, motivo: '', observacion: '' };
 
   readonly modalEliminarBeneficioAbierto = signal(false);
   readonly beneficioAEliminar            = signal<BeneficioSocio | null>(null);
-  readonly beneficioEliminando           = signal(false);
+  readonly beneficioEliminando = computed(() => {
+    const reg = this.beneficioAEliminar();
+    return reg !== null && this.escrituras.estado(`beneficio:${reg.id}`) === 'pendiente';
+  });
   readonly beneficioEliminarError        = signal<string | null>(null);
 
   readonly modalAnularAbierto  = signal(false);
   readonly pagoAAnular         = signal<PagoHistorial | null>(null);
   readonly motivoSeleccionado  = signal('');
   readonly motivoPersonalizado = signal('');
-  readonly anulando            = signal(false);
+  readonly anulando = computed(() => {
+    const pago = this.pagoAAnular();
+    return pago !== null && this.escrituras.anulacionPendiente(pago.id);
+  });
   readonly errorAnulacion      = signal<string | null>(null);
 
   protected readonly MOTIVOS = MOTIVOS_ANULACION;
@@ -981,9 +1001,16 @@ export class SocioDetailComponent implements OnDestroy {
     this.accionErpSeq++;
     this.modalAnularAbierto.set(false);
     this.pagoAAnular.set(null);
+    this.errorAnulacion.set(null);
+    this.generandoPdfId.set(null);
+    this.formatoGenerandoId.set(null);
     this.modalAnularSocioId = null;
     this.modalBeneficioAbierto.set(false);
+    this.beneficioEditandoId.set(null);
+    this.beneficioError.set(null);
+    this.beneficioExito.set(null);
     this.modalEliminarBeneficioAbierto.set(false);
+    this.beneficioEliminarError.set(null);
     this.beneficioAEliminar.set(null);
     this.loading.set(true);
     this.detalle.set(null);
@@ -997,10 +1024,13 @@ export class SocioDetailComponent implements OnDestroy {
     this.historial.set([]);
     this.historialError.set(null);
     this.deudas.set([]);
+    this.deudasLoading.set(false);
     this.deudasError.set(null);
     this.dietas.set([]);
+    this.dietasLoading.set(false);
     this.dietasError.set(null);
     this.provisionSocial.set([]);
+    this.provisionSocialLoading.set(false);
     this.provisionSocialError.set(null);
     this.errorCargo.set(null);
     void this.cargarHistorial(id, visita);
@@ -1018,7 +1048,6 @@ export class SocioDetailComponent implements OnDestroy {
     } catch (e: unknown) {
       if (visita !== this.visitaSeq) return;
       this.error.set(e instanceof Error ? e.message : 'Error al cargar el detalle');
-      this.historialLoading.set(false);
     } finally {
       if (visita === this.visitaSeq) {
         this.loading.set(false);
@@ -1027,18 +1056,20 @@ export class SocioDetailComponent implements OnDestroy {
   }
 
   private async cargarHistorial(id: number, visita = this.visitaSeq): Promise<void> {
+    if (visita !== this.visitaSeq) return;
+    const solicitud = ++this.historialLegadoSeq;
     this.historialLoading.set(true);
     this.historialError.set(null);
     void this.cargarHistorialUnificado(id, visita);
     try {
       const lista = await this.pagosSvc.obtenerHistorialPorPagador(id, 'socio');
-      if (visita !== this.visitaSeq) return;
+      if (visita !== this.visitaSeq || solicitud !== this.historialLegadoSeq) return;
       this.historial.set(lista);
     } catch (e: unknown) {
-      if (visita !== this.visitaSeq) return;
+      if (visita !== this.visitaSeq || solicitud !== this.historialLegadoSeq) return;
       this.historialError.set(e instanceof Error ? e.message : 'Error al cargar historial');
     } finally {
-      if (visita === this.visitaSeq) {
+      if (visita === this.visitaSeq && solicitud === this.historialLegadoSeq) {
         this.historialLoading.set(false);
       }
     }
@@ -1150,43 +1181,59 @@ export class SocioDetailComponent implements OnDestroy {
   }
 
   private async cargarDeudas(socioId: number, visita = this.visitaSeq): Promise<void> {
+    if (visita !== this.visitaSeq) return;
+    const solicitud = ++this.deudasSeq;
     this.deudasLoading.set(true);
     this.deudasError.set(null);
     try {
       const lista = await this.svc.cargarDeudasVigentes(socioId);
-      if (visita !== this.visitaSeq || this.socioId() !== socioId) return;
+      if (visita !== this.visitaSeq || solicitud !== this.deudasSeq || this.socioId() !== socioId) return;
       this.deudas.set(lista);
     } catch (e: unknown) {
-      if (visita !== this.visitaSeq || this.socioId() !== socioId) return;
+      if (visita !== this.visitaSeq || solicitud !== this.deudasSeq || this.socioId() !== socioId) return;
       this.deudasError.set(e instanceof Error ? e.message : 'Error al cargar deudas');
     } finally {
-      if (visita === this.visitaSeq && this.socioId() === socioId) {
+      if (visita === this.visitaSeq && solicitud === this.deudasSeq && this.socioId() === socioId) {
         this.deudasLoading.set(false);
       }
     }
   }
 
+  protected cargoPendiente(cargo: 'admin' | 'prev_social'): boolean {
+    return this.escrituras.estado(`cargo:${this.socioId()}:${cargo}`) === 'pendiente';
+  }
+
   async onToggleCargo(cargo: 'admin' | 'prev_social'): Promise<void> {
     const d = this.detalle();
     const id = this.socioId();
+    if (!d || !id || d.id !== id || this.cargoPendiente(cargo)) return;
     const visita = this.visitaSeq;
-    if (!d || !id || this.togglingCargo() === cargo) return;
-    this.togglingCargo.set(cargo);
+    const solicitud = ++this.cargoSeq;
+    this.solicitudesCargo[cargo] = solicitud;
+    const vigente = () => visita === this.visitaSeq && this.socioId() === id
+      && solicitud === this.solicitudesCargo[cargo];
+    const campo = cargo === 'admin' ? 'cobro_admin_activo' : 'cobro_prev_social_activo';
+    const nuevoValor = !d[campo];
     this.errorCargo.set(null);
-    const nuevoValor = cargo === 'admin' ? !d.cobro_admin_activo : !d.cobro_prev_social_activo;
     try {
-      await this.svc.toggleCargoSocio(id, cargo, nuevoValor);
-      if (visita !== this.visitaSeq || this.socioId() !== id) return;
-      const patch = cargo === 'admin'
-        ? { cobro_admin_activo: nuevoValor }
-        : { cobro_prev_social_activo: nuevoValor };
-      this.detalle.update(s => s ? { ...s, ...patch } : s);
+      const resultado = await this.escrituras.ejecutar(`cargo:${id}:${cargo}`, async enviar => {
+        const actual = await this.svc.cargarDetalle(id);
+        if (vigente() && actual[campo] !== nuevoValor) {
+          await enviar(() => this.svc.toggleCargoSocio(id, cargo, nuevoValor));
+        }
+      }, async () => (await this.svc.cargarDetalle(id))[campo] === nuevoValor);
+      if (!vigente() || resultado === 'pendiente') return;
+      if (resultado === 'incierta') {
+        if (solicitud === this.cargoSeq) {
+          this.errorCargo.set('No se confirmó el cambio. Pulse de nuevo para verificar la configuración.');
+        }
+        return;
+      }
+      const valor = resultado === 'verificada' ? (await this.svc.cargarDetalle(id))[campo] : nuevoValor;
+      if (vigente()) this.detalle.update(actual => actual ? { ...actual, [campo]: valor } : actual);
     } catch (e: unknown) {
-      if (visita !== this.visitaSeq || this.socioId() !== id) return;
-      this.errorCargo.set(e instanceof Error ? e.message : 'Error al cambiar configuración');
-    } finally {
-      if (visita === this.visitaSeq && this.socioId() === id) {
-        this.togglingCargo.set(null);
+      if (vigente() && solicitud === this.cargoSeq) {
+        this.errorCargo.set(e instanceof Error ? e.message : 'Error al cambiar configuración');
       }
     }
   }
@@ -1194,6 +1241,7 @@ export class SocioDetailComponent implements OnDestroy {
   // ─── Anulación ─────────────────────────────────────────────────────────────
 
   abrirModalAnular(pago: PagoHistorial): void {
+    this.modalAnularSeq++;
     this.modalAnularSocioId = this.socioId();
     this.pagoAAnular.set(pago);
     this.motivoSeleccionado.set('');
@@ -1204,6 +1252,7 @@ export class SocioDetailComponent implements OnDestroy {
 
   cerrarModalAnular(forzar = false): void {
     if (!forzar && this.anulando()) return;
+    this.modalAnularSeq++;
     this.modalAnularAbierto.set(false);
     this.pagoAAnular.set(null);
   }
@@ -1214,8 +1263,8 @@ export class SocioDetailComponent implements OnDestroy {
 
   async confirmarAnulacion(): Promise<void> {
     const pago = this.pagoAAnular();
-    const id   = this.socioId();
-    if (!pago || !id || this.modalAnularSocioId !== id) return;
+    const id = this.socioId();
+    if (!pago || !id || this.modalAnularSocioId !== id || this.anulando()) return;
 
     const motivo = this.motivoFinal();
     if (!motivo) {
@@ -1224,20 +1273,20 @@ export class SocioDetailComponent implements OnDestroy {
     }
 
     const visita = this.visitaSeq;
-    this.anulando.set(true);
+    const modal = this.modalAnularSeq;
+    const vigente = () => visita === this.visitaSeq && modal === this.modalAnularSeq && this.socioId() === id;
     this.errorAnulacion.set(null);
     try {
-      await this.pagosSvc.anularPago(pago.id, motivo);
-      if (visita !== this.visitaSeq || this.socioId() !== id) return;
+      const resultado = await this.escrituras.anularPago(pago.id, motivo, { tipo: 'socio', id }, vigente);
+      if (!vigente() || resultado === 'pendiente') return;
+      if (resultado === 'incierta') {
+        this.errorAnulacion.set('No se confirmó la anulación. Pulse Confirmar para verificar su estado en el historial.');
+        return;
+      }
       this.cerrarModalAnular(true);
       await Promise.all([this.cargarHistorial(id, visita), this.cargarDeudas(id, visita)]);
     } catch (e: unknown) {
-      if (visita !== this.visitaSeq || this.socioId() !== id) return;
-      this.errorAnulacion.set(e instanceof Error ? e.message : 'Error al anular el pago');
-    } finally {
-      if (visita === this.visitaSeq && this.socioId() === id) {
-        this.anulando.set(false);
-      }
+      if (vigente()) this.errorAnulacion.set(e instanceof Error ? e.message : 'Error al anular el pago');
     }
   }
 
@@ -1251,6 +1300,10 @@ export class SocioDetailComponent implements OnDestroy {
     const d = this.detalle();
     if (!d) return;
 
+    const visita = this.visitaSeq;
+    const solicitud = ++this.pdfSeq;
+    const accion = this.accionErpSeq;
+    const vigente = () => visita === this.visitaSeq && solicitud === this.pdfSeq;
     this.formatoGenerandoId.set(formato);
     this.generandoPdfId.set(pago.id);
     try {
@@ -1279,14 +1332,17 @@ export class SocioDetailComponent implements OnDestroy {
         monto_recibido:  res.montoCaja,
         saldo_utilizado: res.saldoUtilizado,
       };
-      await this.pdfSvc.generarYAbrir(datos, formato);
+      await this.pdfSvc.generarYAbrir(datos, formato, undefined, () => vigente() && accion === this.accionErpSeq);
     } catch (e: unknown) {
+      if (!vigente() || accion !== this.accionErpSeq) return;
       this.historialError.set(
         `No se pudo generar el recibo: ${e instanceof Error ? e.message : 'error desconocido'}`,
       );
     } finally {
-      this.generandoPdfId.set(null);
-      this.formatoGenerandoId.set(null);
+      if (vigente()) {
+        this.generandoPdfId.set(null);
+        this.formatoGenerandoId.set(null);
+      }
     }
   }
 
@@ -1298,17 +1354,18 @@ export class SocioDetailComponent implements OnDestroy {
     const id = this.socioId();
     const visita = this.visitaSeq;
     if (!id) return;
+    const solicitud = ++this.dietasSeq;
     this.dietasLoading.set(true);
     this.dietasError.set(null);
     try {
       const lista = await this.beneficiosSvc.obtenerPorSocio(id, 'dieta');
-      if (visita !== this.visitaSeq || this.socioId() !== id) return;
+      if (visita !== this.visitaSeq || solicitud !== this.dietasSeq || this.socioId() !== id) return;
       this.dietas.set(lista);
     } catch (e: any) {
-      if (visita !== this.visitaSeq || this.socioId() !== id) return;
+      if (visita !== this.visitaSeq || solicitud !== this.dietasSeq || this.socioId() !== id) return;
       this.dietasError.set(e.message || 'Error al cargar dietas');
     } finally {
-      if (visita === this.visitaSeq && this.socioId() === id) {
+      if (visita === this.visitaSeq && solicitud === this.dietasSeq && this.socioId() === id) {
         this.dietasLoading.set(false);
       }
     }
@@ -1318,26 +1375,33 @@ export class SocioDetailComponent implements OnDestroy {
     const id = this.socioId();
     const visita = this.visitaSeq;
     if (!id) return;
+    const solicitud = ++this.provisionSocialSeq;
     this.provisionSocialLoading.set(true);
     this.provisionSocialError.set(null);
     try {
       const lista = await this.beneficiosSvc.obtenerPorSocio(id, 'provision_social');
-      if (visita !== this.visitaSeq || this.socioId() !== id) return;
+      if (visita !== this.visitaSeq || solicitud !== this.provisionSocialSeq || this.socioId() !== id) return;
       this.provisionSocial.set(lista);
     } catch (e: any) {
-      if (visita !== this.visitaSeq || this.socioId() !== id) return;
+      if (visita !== this.visitaSeq || solicitud !== this.provisionSocialSeq || this.socioId() !== id) return;
       this.provisionSocialError.set(e.message || 'Error al cargar provisión social');
     } finally {
-      if (visita === this.visitaSeq && this.socioId() === id) {
+      if (visita === this.visitaSeq && solicitud === this.provisionSocialSeq && this.socioId() === id) {
         this.provisionSocialLoading.set(false);
       }
     }
   }
 
+  private recursoBeneficio(socioId: number | null, tipo: 'dieta' | 'provision_social', id: number | null): string {
+    return id === null ? `beneficio-nuevo:${socioId}:${tipo}` : `beneficio:${id}`;
+  }
+
   private mostrarExitoBeneficio(mensaje: string): void {
+    const visita = this.visitaSeq;
+    const aviso = ++this.beneficioExitoSeq;
     this.beneficioExito.set(mensaje);
     setTimeout(() => {
-      if (this.beneficioExito() === mensaje) {
+      if (visita === this.visitaSeq && aviso === this.beneficioExitoSeq) {
         this.beneficioExito.set(null);
       }
     }, 4500);
@@ -1345,6 +1409,7 @@ export class SocioDetailComponent implements OnDestroy {
 
   abrirModalBeneficio(tipo: 'dieta' | 'provision_social'): void {
     if (!this.authSvc.esAdmin()) return;
+    this.beneficioModalSeq++;
     const d = new Date();
     this.beneficioForm = {
       fecha: d.toISOString().split('T')[0],
@@ -1360,6 +1425,7 @@ export class SocioDetailComponent implements OnDestroy {
 
   abrirModalEditarBeneficio(registro: BeneficioSocio): void {
     if (!this.authSvc.esAdmin()) return;
+    this.beneficioModalSeq++;
     this.beneficioForm = {
       fecha: (registro.fecha ?? '').slice(0, 10),
       monto: Number(registro.monto),
@@ -1374,6 +1440,7 @@ export class SocioDetailComponent implements OnDestroy {
 
   cerrarModalBeneficio(): void {
     if (this.beneficioGuardando()) return;
+    this.beneficioModalSeq++;
     this.modalBeneficioAbierto.set(false);
     this.beneficioEditandoId.set(null);
   }
@@ -1381,7 +1448,7 @@ export class SocioDetailComponent implements OnDestroy {
   async guardarBeneficio(): Promise<void> {
     if (this.beneficioGuardando()) return;
     const id = this.socioId();
-    if (!id) return;
+    if (!id || this.detalle()?.id !== id || !this.modalBeneficioAbierto()) return;
 
     const fecha = (this.beneficioForm.fecha ?? '').trim();
     const monto = Number(this.beneficioForm.monto);
@@ -1406,55 +1473,49 @@ export class SocioDetailComponent implements OnDestroy {
       return;
     }
 
-    this.beneficioGuardando.set(true);
+    const visita = this.visitaSeq;
+    const modal = this.beneficioModalSeq;
+    const vigente = () => visita === this.visitaSeq && modal === this.beneficioModalSeq && this.socioId() === id;
+    const editId = this.beneficioEditandoId();
+    const datos = { socio_id: id, fecha, monto, motivo, observacion: observacion || undefined };
+    const listar = () => this.beneficiosSvc.obtenerPorSocio(id, tipo);
+    let idsPrevios: Set<number> | undefined;
     this.beneficioError.set(null);
     try {
-      const editId = this.beneficioEditandoId();
-      if (editId !== null) {
-        await this.beneficiosSvc.editar(editId, {
-          socio_id: id,
-          fecha,
-          monto,
-          motivo,
-          observacion: observacion || undefined,
-        });
-      } else {
-        await this.beneficiosSvc.crear({
-          socio_id: id,
-          tipo,
-          fecha,
-          monto,
-          motivo,
-          observacion: observacion || undefined,
-        });
+      const resultado = await this.escrituras.ejecutar(this.recursoBeneficio(id, tipo, editId), async enviar => {
+        if (editId !== null) {
+          await enviar(() => this.beneficiosSvc.editar(editId, datos));
+        } else {
+          idsPrevios = new Set((await listar()).map(registro => registro.id));
+          if (vigente()) await enviar(() => this.beneficiosSvc.crear({ ...datos, tipo }));
+        }
+      }, async () => (await listar()).some(registro =>
+        (editId !== null ? registro.id === editId : idsPrevios?.has(registro.id) === false)
+        && registro.fecha === fecha && registro.monto === monto && (registro.motivo ?? '') === motivo
+        && (registro.observacion ?? '') === observacion,
+      ));
+      if (!vigente() || resultado === 'pendiente') return;
+      if (resultado === 'incierta') {
+        this.beneficioError.set('No se confirmó el guardado. Pulse de nuevo para verificar el registro.');
+        return;
       }
-
       this.modalBeneficioAbierto.set(false);
       this.beneficioEditandoId.set(null);
-
-      // Recargar la tabla activa inmediatamente
-      if (tipo === 'dieta') {
-        await this.cargarDietasTab();
-        this.mostrarExitoBeneficio(
-          editId !== null ? 'Dieta actualizada correctamente.' : 'Dieta registrada correctamente.',
-        );
-      } else {
-        await this.cargarProvisionSocialTab();
-        this.mostrarExitoBeneficio(
-          editId !== null
-            ? 'Provisión social actualizada correctamente.'
-            : 'Provisión social registrada correctamente.',
-        );
+      if (tipo === 'dieta') await this.cargarDietasTab();
+      else await this.cargarProvisionSocialTab();
+      if (vigente()) {
+        const nombre = tipo === 'dieta' ? 'Dieta' : 'Provisión social';
+        this.mostrarExitoBeneficio(resultado === 'verificada' ? 'Se verificó el estado de la operación anterior.'
+          : `${nombre} ${editId !== null ? 'actualizada' : 'registrada'} correctamente.`);
       }
-    } catch (e: any) {
-      this.beneficioError.set(e.message || 'Error al guardar el registro.');
-    } finally {
-      this.beneficioGuardando.set(false);
+    } catch (e: unknown) {
+      if (vigente()) this.beneficioError.set(e instanceof Error ? e.message : 'Error al guardar el registro.');
     }
   }
 
   abrirModalEliminarBeneficio(registro: BeneficioSocio): void {
     if (!this.authSvc.esAdmin()) return;
+    this.eliminarBeneficioModalSeq++;
     this.beneficioAEliminar.set(registro);
     this.beneficioEliminarError.set(null);
     this.modalEliminarBeneficioAbierto.set(true);
@@ -1462,6 +1523,7 @@ export class SocioDetailComponent implements OnDestroy {
 
   cerrarModalEliminarBeneficio(): void {
     if (this.beneficioEliminando()) return;
+    this.eliminarBeneficioModalSeq++;
     this.modalEliminarBeneficioAbierto.set(false);
     this.beneficioAEliminar.set(null);
     this.beneficioEliminarError.set(null);
@@ -1471,28 +1533,39 @@ export class SocioDetailComponent implements OnDestroy {
     if (this.beneficioEliminando()) return;
     const reg = this.beneficioAEliminar();
     const socioId = this.socioId();
-    if (!reg || !socioId) return;
+    if (!reg || !socioId || reg.socio_id !== socioId || !this.modalEliminarBeneficioAbierto()) return;
 
-    this.beneficioEliminando.set(true);
+    const visita = this.visitaSeq;
+    const modal = this.eliminarBeneficioModalSeq;
+    const vigente = () => visita === this.visitaSeq && modal === this.eliminarBeneficioModalSeq && this.socioId() === socioId;
     this.beneficioEliminarError.set(null);
     try {
-      await this.beneficiosSvc.eliminar(reg.id, socioId);
-
-      const tipo = reg.tipo;
+      const resultado = await this.escrituras.ejecutar(`beneficio:${reg.id}`,
+        enviar => enviar(() => this.beneficiosSvc.eliminar(reg.id, socioId)),
+        () => this.beneficiosSvc.verificarEliminado(reg.id, socioId),
+      );
+      if (!vigente() || resultado === 'pendiente') return;
+      if (resultado === 'incierta') {
+        this.beneficioEliminarError.set('No se confirmó la eliminación. Pulse de nuevo para verificar el registro.');
+        return;
+      }
+      // La reconciliación puede corresponder a una edición anterior del mismo registro.
+      if (resultado === 'verificada' && !await this.beneficiosSvc.verificarEliminado(reg.id, socioId)) {
+        if (vigente()) this.beneficioEliminarError.set('Se confirmó la operación anterior. Revise este registro antes de eliminarlo.');
+        return;
+      }
+      if (!vigente()) return;
       this.modalEliminarBeneficioAbierto.set(false);
       this.beneficioAEliminar.set(null);
-
-      if (tipo === 'dieta') {
-        await this.cargarDietasTab();
-        this.mostrarExitoBeneficio('Dieta eliminada correctamente.');
-      } else {
-        await this.cargarProvisionSocialTab();
-        this.mostrarExitoBeneficio('Provisión social eliminada correctamente.');
+      if (reg.tipo === 'dieta') await this.cargarDietasTab();
+      else await this.cargarProvisionSocialTab();
+      if (vigente()) {
+        this.mostrarExitoBeneficio(reg.tipo === 'dieta'
+          ? 'Dieta eliminada correctamente.'
+          : 'Provisión social eliminada correctamente.');
       }
-    } catch (e: any) {
-      this.beneficioEliminarError.set(e.message || 'Error al eliminar el registro.');
-    } finally {
-      this.beneficioEliminando.set(false);
+    } catch (e: unknown) {
+      if (vigente()) this.beneficioEliminarError.set(e instanceof Error ? e.message : 'Error al eliminar el registro.');
     }
   }
 }
