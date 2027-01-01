@@ -21,22 +21,22 @@ const PANEL_MOCK: PanelNumeracion = {
       serie: 'SOC',
       version: 1,
       alcance: 'SOCIO',
-      prefijo: 'SOC',
+      prefijo: 'S27',
       separador: '-',
-      incluir_ejercicio: true,
-      ancho_correlativo: 6,
+      incluir_ejercicio: false,
+      ancho_correlativo: 4,
       correlativo_inicial: 1,
       vigencia_desde: '2027-01-01',
-      vigencia_hasta: null,
+      vigencia_hasta: '2027-12-31',
       estado: 'BORRADOR',
       politica_rectificacion: 'CONSERVAR_VINCULO',
-      es_propuesta_referencial: true,
-      motivo: 'Propuesta referencial inicial SOC-2027-000001 pendiente de aprobación administrativa.',
+      es_propuesta_referencial: false,
+      motivo: 'Serie Adenda 01 S27-0001 para socios.',
       ultimo_correlativo: 0,
       proximo_correlativo: 1,
-      ejemplo_proximo: 'SOC-2027-000001',
+      ejemplo_proximo: 'S27-0001',
       tiene_emisiones: false,
-      created_at: '2026-12-19T20:00:00-05:00',
+      created_at: '2026-12-31T18:00:00-05:00',
     },
     {
       id: 2,
@@ -44,22 +44,22 @@ const PANEL_MOCK: PanelNumeracion = {
       serie: 'INQ',
       version: 1,
       alcance: 'INQUILINO',
-      prefijo: 'INQ',
+      prefijo: 'I27',
       separador: '-',
-      incluir_ejercicio: true,
-      ancho_correlativo: 6,
+      incluir_ejercicio: false,
+      ancho_correlativo: 4,
       correlativo_inicial: 1,
       vigencia_desde: '2027-01-01',
-      vigencia_hasta: null,
+      vigencia_hasta: '2027-12-31',
       estado: 'BORRADOR',
       politica_rectificacion: 'CONSERVAR_VINCULO',
-      es_propuesta_referencial: true,
-      motivo: 'Propuesta referencial inicial INQ-2027-000001 pendiente de aprobación administrativa.',
+      es_propuesta_referencial: false,
+      motivo: 'Serie Adenda 01 I27-0001 para inquilinos.',
       ultimo_correlativo: 5,
       proximo_correlativo: 6,
-      ejemplo_proximo: 'INQ-2027-000006',
+      ejemplo_proximo: 'I27-0006',
       tiene_emisiones: true,
-      created_at: '2026-12-19T20:00:00-05:00',
+      created_at: '2026-12-31T18:00:00-05:00',
     },
   ],
   eventos: [],
@@ -84,26 +84,57 @@ describe('FIN-006 Numeración Documental', () => {
     }).compileComponents();
   });
 
-  it('previsualiza formato SOC-2027-000001 sin consumir correlativo', () => {
-    const res = previsualizarFormatoLocal({
-      prefijo: 'soc',
+  it('previsualiza formatos S27-0001 e I27-0001 sin consumir correlativo', () => {
+    const resSocio = previsualizarFormatoLocal({
+      prefijo: 's27',
       separador: '-',
-      incluir_ejercicio: true,
+      incluir_ejercicio: false,
       ejercicio: 2027,
-      ancho_correlativo: 6,
+      ancho_correlativo: 4,
       correlativo_inicial: 1,
     });
-    expect(res).toEqual({ ok: true, ejemplo: 'SOC-2027-000001', maximo: 999999 });
+    expect(resSocio).toEqual({ ok: true, ejemplo: 'S27-0001', maximo: 999999999 });
+
+    const resInq = previsualizarFormatoLocal({
+      prefijo: 'i27',
+      separador: '-',
+      incluir_ejercicio: false,
+      ejercicio: 2027,
+      ancho_correlativo: 4,
+      correlativo_inicial: 1,
+    });
+    expect(resInq).toEqual({ ok: true, ejemplo: 'I27-0001', maximo: 999999999 });
   });
 
-  it('rechaza agotamiento de ancho documental sin truncar', () => {
-    const res = previsualizarFormatoLocal({
-      prefijo: 'SOC',
+  it('amplía naturalmente después de 9999 sin truncar ni reiniciar', () => {
+    const res9999 = previsualizarFormatoLocal({
+      prefijo: 'S27',
       separador: '-',
-      incluir_ejercicio: true,
+      incluir_ejercicio: false,
       ejercicio: 2027,
-      ancho_correlativo: 6,
-      correlativo_inicial: 1000000,
+      ancho_correlativo: 4,
+      correlativo_inicial: 9999,
+    });
+    const res10000 = previsualizarFormatoLocal({
+      prefijo: 'S27',
+      separador: '-',
+      incluir_ejercicio: false,
+      ejercicio: 2027,
+      ancho_correlativo: 4,
+      correlativo_inicial: 10000,
+    });
+    expect(res9999).toEqual({ ok: true, ejemplo: 'S27-9999', maximo: 999999999 });
+    expect(res10000).toEqual({ ok: true, ejemplo: 'S27-10000', maximo: 999999999 });
+  });
+
+  it('rechaza agotamiento del techo absoluto de 9 dígitos sin truncar', () => {
+    const res = previsualizarFormatoLocal({
+      prefijo: 'S27',
+      separador: '-',
+      incluir_ejercicio: false,
+      ejercicio: 2027,
+      ancho_correlativo: 4,
+      correlativo_inicial: 1000000000,
     });
     expect(res.ok).toBeFalse();
     if (!res.ok) {
@@ -111,16 +142,24 @@ describe('FIN-006 Numeración Documental', () => {
     }
   });
 
-  it('muestra estado deshabilitado por defecto y propuestas referenciales', async () => {
+  it('muestra estado deshabilitado por defecto, S27-0001/I27-0001 y excluye COMUN/MIXTO en el selector', async () => {
     const fixture = TestBed.createComponent(NumeracionDocumentalComponent);
     fixture.detectChanges();
     await fixture.whenStable();
     fixture.detectChanges();
 
-    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    const el = fixture.nativeElement as HTMLElement;
+    const text = el.textContent ?? '';
     expect(text).toContain('DESHABILITADA (MODO RIB 2026)');
-    expect(text).toContain('SOC-2027-000001');
-    expect(text).toContain('Decisiones administrativas pendientes');
+    expect(text).toContain('S27-0001');
+    expect(text).toContain('I27-0001');
+    expect(text).toContain('Adenda Vinculante 01');
+
+    const options = Array.from(el.querySelectorAll('select option')).map(o => o.textContent?.trim());
+    expect(options).toContain('SOCIO');
+    expect(options).toContain('INQUILINO');
+    expect(options).not.toContain('COMUN');
+    expect(options).not.toContain('MIXTO');
   });
 
   it('detecta series con emisiones para advertir bloqueo de correlativo', async () => {

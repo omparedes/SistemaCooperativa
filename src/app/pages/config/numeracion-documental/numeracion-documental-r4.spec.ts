@@ -60,21 +60,25 @@ describe('FIN-006.R4 — Servicios reales PDF A4/80mm y controles R2/R3 UI', () 
     const t80Off = await pdfSvc.obtenerBlob(reciboBase({ codigo_transaccion: 'RIB-20261219-008239', numero_documento: null }), 'TICKET_80MM', CFG_R4);
     expect(await esPdfValido(t80Off)).toBeTrue();
 
-    // 3. A4 con numeración documental FIN-006
-    const a4On = await pdfSvc.obtenerBlob(reciboBase({ numero_documento: 'SOC-2027-000001' }), 'A4', CFG_R4);
-    expect(await esPdfValido(a4On)).toBeTrue();
+    // 3. A4 con numeración documental Adenda 01 (Socio S27-0001 e Inquilino I27-0001)
+    const a4Socio = await pdfSvc.obtenerBlob(reciboBase({ numero_documento: 'S27-0001', tipo_pagador: 'Socio titular' }), 'A4', CFG_R4);
+    expect(await esPdfValido(a4Socio)).toBeTrue();
+    const a4Inq = await pdfSvc.obtenerBlob(reciboBase({ numero_documento: 'I27-0001', tipo_pagador: 'Inquilino' }), 'A4', CFG_R4);
+    expect(await esPdfValido(a4Inq)).toBeTrue();
 
-    // 4. 80mm con numeración documental FIN-006
-    const t80On = await pdfSvc.obtenerBlob(reciboBase({ numero_documento: 'SOC-2027-000001' }), 'TICKET_80MM', CFG_R4);
-    expect(await esPdfValido(t80On)).toBeTrue();
+    // 4. 80mm con numeración documental Adenda 01 (Socio S27-0001 e Inquilino I27-0001)
+    const t80Socio = await pdfSvc.obtenerBlob(reciboBase({ numero_documento: 'S27-0001', tipo_pagador: 'Socio titular' }), 'TICKET_80MM', CFG_R4);
+    expect(await esPdfValido(t80Socio)).toBeTrue();
+    const t80Inq = await pdfSvc.obtenerBlob(reciboBase({ numero_documento: 'I27-0001', tipo_pagador: 'Inquilino' }), 'TICKET_80MM', CFG_R4);
+    expect(await esPdfValido(t80Inq)).toBeTrue();
 
     // 5. Reimpresión durante suspensión (conserva documento original y marca copia)
-    const reimpSusp = await pdfSvc.obtenerBlob(reciboBase({ numero_documento: 'SOC-2027-000001', esCopia: true }), 'A4', CFG_R4);
+    const reimpSusp = await pdfSvc.obtenerBlob(reciboBase({ numero_documento: 'S27-0001', esCopia: true }), 'A4', CFG_R4);
     expect(await esPdfValido(reimpSusp)).toBeTrue();
 
     // 6. Recibo rectificado v2
     const rectV2 = await pdfSvc.obtenerBlob(
-      reciboBase({ numero_documento: 'SOC-2027-000001', versionRectificada: 2, referenciaOriginal: 'RIB-20270102-008240' }),
+      reciboBase({ numero_documento: 'I27-0001', tipo_pagador: 'Inquilino', versionRectificada: 2, referenciaOriginal: 'RIB-20270102-008240' }),
       'TICKET_80MM',
       CFG_R4,
     );

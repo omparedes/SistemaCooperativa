@@ -27,17 +27,17 @@ export class NumeracionDocumentalComponent implements OnInit {
   readonly panel = signal<PanelNumeracion | null>(null);
   readonly ejercicioFiltro = signal<number | 'todos'>('todos');
 
-  // Formulario de nueva versión (siempre nace en BORRADOR)
+  // Formulario de nueva versión (siempre nace en BORRADOR) — valores Adenda 01 (S27/I27)
   readonly formEjercicio = signal<number>(2027);
   readonly formSerie = signal<string>('SOC');
   readonly formAlcance = signal<AlcanceSerie>('SOCIO');
-  readonly formPrefijo = signal<string>('SOC');
+  readonly formPrefijo = signal<string>('S27');
   readonly formSeparador = signal<'-' | '/' | ''>('-');
-  readonly formIncluirEjercicio = signal<boolean>(true);
-  readonly formAncho = signal<number>(6);
+  readonly formIncluirEjercicio = signal<boolean>(false);
+  readonly formAncho = signal<number>(4);
   readonly formInicial = signal<number>(1);
   readonly formVigenciaDesde = signal<string>('2027-01-01');
-  readonly formVigenciaHasta = signal<string>('');
+  readonly formVigenciaHasta = signal<string>('2027-12-31');
   readonly formPolitica = signal<PoliticaRectificacion>('CONSERVAR_VINCULO');
   readonly formMotivo = signal<string>('');
 

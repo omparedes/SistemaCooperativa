@@ -19,11 +19,11 @@
     }
   </div>
 
-  <!-- Aviso de decisiones pendientes -->
+  <!-- Aviso Adenda Vinculante 01 -->
   <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 dark:border-amber-800/60 dark:bg-amber-900/20 dark:text-amber-200">
-    <strong>Decisiones administrativas pendientes:</strong>
-    los formatos <code>SOC-2027-000001</code> e <code>INQ-2027-000001</code> son únicamente borradores referenciales.
-    La activación productiva, el formato definitivo, la serie común vs. independiente, el tratamiento de pagos mixtos y la fecha determinante del ejercicio requieren aprobación expresa.
+    <strong>FIN-006-ACT-2027 — Adenda Vinculante 01:</strong>
+    la recaudación opera exclusivamente con las series <code>SOCIO</code> (<code>S27-0001</code>) e <code>INQUILINO</code> (<code>I27-0001</code>).
+    No se autorizan series <code>COMUN</code> ni <code>MIXTO</code> en recaudación. La activación productiva requiere autorización expresa del propietario.
   </div>
 
   @if (error()) {
@@ -159,10 +159,8 @@
             <label class="mb-1 block text-xs font-medium text-gray-600 dark:text-gray-300">Alcance</label>
             <select [ngModel]="formAlcance()" (ngModelChange)="formAlcance.set($event)"
               class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-sm dark:border-gray-600 dark:bg-gray-700 dark:text-white">
-              <option value="COMUN">COMUN</option>
               <option value="SOCIO">SOCIO</option>
               <option value="INQUILINO">INQUILINO</option>
-              <option value="MIXTO">MIXTO</option>
             </select>
           </div>
           <div>

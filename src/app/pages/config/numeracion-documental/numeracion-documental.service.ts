@@ -105,11 +105,11 @@ export function previsualizarFormatoLocal(params: {
   if (!Number.isFinite(correlativo) || correlativo < 1) {
     return { ok: false, error: 'El correlativo inicial debe ser mayor o igual a 1.' };
   }
-  const maximo = Math.pow(10, ancho) - 1;
+  const maximo = 999999999;
   if (correlativo > maximo) {
     return {
       ok: false,
-      error: `Agotamiento de ancho documental: ${correlativo} excede el máximo ${maximo} para ${ancho} dígitos.`,
+      error: `Agotamiento de ancho documental: ${correlativo} excede el máximo absoluto ${maximo}.`,
     };
   }
   const num = String(correlativo).padStart(ancho, '0');
