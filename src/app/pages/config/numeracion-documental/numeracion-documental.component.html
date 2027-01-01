@@ -12,9 +12,11 @@
         class="inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-xs font-semibold"
         [class]="p.habilitado
           ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300'
-          : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'">
-        <span class="h-2 w-2 rounded-full" [class]="p.habilitado ? 'bg-emerald-500' : 'bg-amber-500'"></span>
-        {{ p.habilitado ? 'EMISIÓN DOCUMENTAL ACTIVA' : 'DESHABILITADA (MODO RIB 2026)' }}
+          : p.suspendida_post_activacion
+            ? 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300'
+            : 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300'">
+        <span class="h-2 w-2 rounded-full" [class]="p.habilitado ? 'bg-emerald-500' : p.suspendida_post_activacion ? 'bg-red-500' : 'bg-amber-500'"></span>
+        {{ p.habilitado ? 'EMISIÓN DOCUMENTAL ACTIVA' : p.suspendida_post_activacion ? 'SUSPENDIDA — NUEVOS COBROS BLOQUEADOS' : 'DESHABILITADA (MODO RIB 2026)' }}
       </span>
     }
   </div>
@@ -25,6 +27,14 @@
     la recaudación opera exclusivamente con las series <code>SOCIO</code> (<code>S27-0001</code>) e <code>INQUILINO</code> (<code>I27-0001</code>).
     No se autorizan series <code>COMUN</code> ni <code>MIXTO</code> en recaudación. La activación productiva requiere autorización expresa del propietario.
   </div>
+
+  @if (panel()?.suspendida_post_activacion) {
+    <div class="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900 dark:border-red-800/60 dark:bg-red-900/20 dark:text-red-200">
+      <strong>Recaudación temporalmente suspendida (H2):</strong>
+      FIN-006 se encuentra suspendida tras su activación inicial. No se permiten nuevos cobros sin número documental hasta su reactivación autorizada.
+      Las consultas, búsquedas, reportes y reimpresiones de recibos previos continúan operativos.
+    </div>
+  }
 
   @if (error()) {
     <div class="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300">
@@ -246,11 +256,9 @@
 
         <div class="rounded-2xl border border-gray-200 bg-white p-5 dark:border-gray-700 dark:bg-gray-dark space-y-3">
           <h4 class="text-sm font-semibold text-gray-800 dark:text-white">Control Global de Emisión</h4>
-          <select [ngModel]="controlRegla()" (ngModelChange)="controlRegla.set($event)"
-            class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white">
-            <option value="FECHA_EMISION_SERVIDOR">Fecha de emisión del servidor (Lima)</option>
-            <option value="FECHA_PAGO">Fecha efectiva de pago (Lima)</option>
-          </select>
+          <div class="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-700 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200">
+            <span class="font-semibold">Regla única de ejercicio:</span> Fecha de emisión del servidor (America/Lima) — <code>FECHA_EMISION_SERVIDOR</code>
+          </div>
           <input type="text" [ngModel]="controlMotivo()" (ngModelChange)="controlMotivo.set($event)"
             placeholder="Motivo de activación/suspensión"
             class="w-full rounded-lg border border-gray-300 bg-gray-50 px-3 py-2 text-xs dark:border-gray-600 dark:bg-gray-700 dark:text-white" />

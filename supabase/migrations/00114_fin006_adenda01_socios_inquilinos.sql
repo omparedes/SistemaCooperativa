@@ -13,11 +13,66 @@
 --   5. No autoriza MIXTO ni COMUN en recaudación ni como fallback.
 --   6. Permite ampliación natural del correlativo más allá de 9999 (sin truncar
 --      ni reiniciar) hasta el techo absoluto de seguridad de 9 dígitos (999999999).
+--   7. Remediación R2 (H1–H4):
+--      * H1: REVOKE EXECUTE/USAGE directo en fin006_privado a PUBLIC/anon/authenticated.
+--      * H2: primera_activacion_at distingue instalación pasiva, activa y suspendida
+--        post-activación (bloquea nuevos cobros indocumentados tras suspender).
+--      * H3: regla única FECHA_EMISION_SERVIDOR (America/Lima) y fecha mínima 2027-01-01.
+--      * H4: detecta cobros 2027+ sin documento antes de activar y serializa guardar_serie.
 -- =============================================================================
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
+
+-- -----------------------------------------------------------------------------
+-- 0. Estado persistente (H2) y regla única de ejercicio (H3)
+-- -----------------------------------------------------------------------------
+ALTER TABLE fin006_privado.control
+  ADD COLUMN IF NOT EXISTS primera_activacion_at timestamptz;
+
+UPDATE fin006_privado.control
+SET regla_ejercicio = 'FECHA_EMISION_SERVIDOR'
+WHERE singleton AND regla_ejercicio <> 'FECHA_EMISION_SERVIDOR';
+
+DO $$
+DECLARE
+  v_con text;
+BEGIN
+  FOR v_con IN
+    SELECT con.conname
+    FROM pg_constraint con
+    WHERE con.conrelid = 'fin006_privado.control'::regclass
+      AND con.contype = 'c'
+      AND pg_get_constraintdef(con.oid) LIKE '%regla_ejercicio%'
+  LOOP
+    EXECUTE format('ALTER TABLE fin006_privado.control DROP CONSTRAINT %I', v_con);
+  END LOOP;
+END
+$$;
+
+ALTER TABLE fin006_privado.control
+  ADD CONSTRAINT control_regla_ejercicio_check
+  CHECK (regla_ejercicio = 'FECHA_EMISION_SERVIDOR');
+
+-- -----------------------------------------------------------------------------
+-- 0b. Regla única FECHA_EMISION_SERVIDOR en resolver_ejercicio_lima (H3)
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION fin006_privado.resolver_ejercicio_lima(
+  p_emision    timestamptz,
+  p_fecha_pago timestamptz,
+  p_regla      text
+)
+RETURNS integer
+LANGUAGE plpgsql IMMUTABLE SET search_path = '' AS $$
+BEGIN
+  IF p_regla IS DISTINCT FROM 'FECHA_EMISION_SERVIDOR' THEN
+    RAISE EXCEPTION 'Regla de ejercicio no permitida: %. Solo se admite FECHA_EMISION_SERVIDOR (H3).',
+      coalesce(p_regla, 'NULL') USING ERRCODE = '22023';
+  END IF;
+  RETURN extract(year FROM (p_emision AT TIME ZONE 'America/Lima'))::integer;
+END;
+$$;
 
 -- -----------------------------------------------------------------------------
 -- 1. Alcance exclusivo por identidad del titular (ignora p_ids_montos)
@@ -177,19 +232,31 @@ BEGIN
   -- Orden canónico R5B: lock global compartido ANTES de contadores
   PERFORM pg_advisory_xact_lock_shared(hashtext('fin006_series_global'));
 
-  SELECT c.habilitado, c.regla_ejercicio
+  SELECT c.habilitado, c.regla_ejercicio, c.primera_activacion_at
   INTO v_ctrl
   FROM fin006_privado.control c
   WHERE c.singleton;
 
   IF NOT coalesce(v_ctrl.habilitado, false) THEN
-    RETURN NULL;
+    IF v_ctrl.primera_activacion_at IS NULL THEN
+      RETURN NULL;
+    END IF;
+    RAISE EXCEPTION 'Recaudación temporalmente suspendida: la numeración documental FIN-006 se encuentra suspendida tras su activación. No se permiten nuevos cobros sin número documental hasta su reactivación autorizada.'
+      USING ERRCODE = '22023';
+  END IF;
+
+  IF v_ctrl.regla_ejercicio IS DISTINCT FROM 'FECHA_EMISION_SERVIDOR' THEN
+    RAISE EXCEPTION 'Regla de ejercicio no permitida: %. Solo se admite FECHA_EMISION_SERVIDOR.',
+      coalesce(v_ctrl.regla_ejercicio, 'NULL') USING ERRCODE = '22023';
   END IF;
 
   v_ejercicio := fin006_privado.resolver_ejercicio_lima(p_emision_at, p_fecha_pago, v_ctrl.regla_ejercicio);
-  v_fecha_lima := (
-    CASE WHEN v_ctrl.regla_ejercicio = 'FECHA_PAGO' THEN p_fecha_pago ELSE p_emision_at END
-  AT TIME ZONE 'America/Lima')::date;
+  v_fecha_lima := (p_emision_at AT TIME ZONE 'America/Lima')::date;
+
+  IF v_fecha_lima < DATE '2027-01-01' THEN
+    RAISE EXCEPTION 'La numeración documental FIN-006 solo rige desde el 01/01/2027 (America/Lima); fecha de emisión actual: %.',
+      v_fecha_lima USING ERRCODE = '22023';
+  END IF;
 
   v_alcance := fin006_privado.determinar_alcance_contexto(p_socio_id, p_inquilino_id, p_ids_montos);
 
@@ -324,6 +391,8 @@ BEGIN
     RETURN jsonb_build_object(
       'habilitado', v_ctrl.habilitado,
       'instalada', true,
+      'primera_activacion_at', v_ctrl.primera_activacion_at,
+      'suspendida_post_activacion', (NOT v_ctrl.habilitado AND v_ctrl.primera_activacion_at IS NOT NULL),
       'preparada', EXISTS (SELECT 1 FROM fin006_privado.series_config sc WHERE sc.estado = 'ACTIVA'),
       'vigente_hoy', fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()),
       'habilitada_efectiva', v_ctrl.habilitado AND fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()),
@@ -398,6 +467,9 @@ BEGIN
     );
 
   ELSIF p_accion = 'guardar_serie' THEN
+    -- H4: Serializar guardado con cambios de estado y activación mediante lock global
+    PERFORM pg_advisory_xact_lock(hashtext('fin006_series_global'));
+
     v_ejercicio := nullif(p_datos ->> 'ejercicio', '')::integer;
     v_serie := upper(btrim(coalesce(p_datos ->> 'serie', '')));
     v_alcance := upper(btrim(coalesce(p_datos ->> 'alcance', '')));
@@ -560,22 +632,39 @@ BEGIN
     IF v_habilitar IS NULL OR length(v_motivo) < 5 THEN
       RAISE EXCEPTION 'Debe indicar estado y motivo (mínimo 5 caracteres).' USING ERRCODE = '22023';
     END IF;
-    IF v_regla NOT IN ('FECHA_EMISION_SERVIDOR', 'FECHA_PAGO') THEN
-      RAISE EXCEPTION 'Regla de ejercicio inválida: %.', v_regla USING ERRCODE = '22023';
+    IF v_regla <> 'FECHA_EMISION_SERVIDOR' THEN
+      RAISE EXCEPTION 'Regla de ejercicio no permitida: %. Solo se admite FECHA_EMISION_SERVIDOR (H3).', v_regla
+        USING ERRCODE = '22023';
     END IF;
     -- R5B: Lock global EXCLUSIVO antes de evaluar cobertura y actualizar control
     PERFORM pg_advisory_xact_lock(hashtext('fin006_series_global'));
 
     IF v_habilitar IS TRUE THEN
+      IF fin006_privado.fecha_actual_lima() < DATE '2027-01-01' THEN
+        RAISE EXCEPTION 'No se puede activar FIN-006 antes del 01/01/2027 (America/Lima); fecha servidor actual: %.',
+          fin006_privado.fecha_actual_lima() USING ERRCODE = '22023';
+      END IF;
       IF NOT fin006_privado.cobertura_vigente(fin006_privado.fecha_actual_lima()) THEN
         RAISE EXCEPTION 'No se puede activar FIN-006 en fecha % (America/Lima): se requieren series ACTIVAS vigentes para SOCIO e INQUILINO con política CONSERVAR_VINCULO (Adenda 01).',
           fin006_privado.fecha_actual_lima() USING ERRCODE = '22023';
+      END IF;
+      IF EXISTS (
+        SELECT 1
+        FROM public.pagos p
+        LEFT JOIN fin006_privado.documentos_emitidos d ON d.pago_id = p.id
+        WHERE p.deleted_at IS NULL
+          AND (p.created_at AT TIME ZONE 'America/Lima')::date >= DATE '2027-01-01'
+          AND d.id IS NULL
+      ) THEN
+        RAISE EXCEPTION 'Activación detenida: existen cobros del ejercicio 2027 sin numeración documental. Eleve el caso a Dirección Técnica; no renumerar automáticamente.'
+          USING ERRCODE = '22023';
       END IF;
     END IF;
 
     UPDATE fin006_privado.control
     SET habilitado = v_habilitar,
-        regla_ejercicio = v_regla,
+        regla_ejercicio = 'FECHA_EMISION_SERVIDOR',
+        primera_activacion_at = CASE WHEN v_habilitar IS TRUE THEN coalesce(primera_activacion_at, clock_timestamp()) ELSE primera_activacion_at END,
         revision = revision + 1,
         updated_at = clock_timestamp(),
         updated_by = v_actor
@@ -606,6 +695,11 @@ $$;
 
 REVOKE ALL ON FUNCTION public.rpc_numeracion_documental(text, jsonb, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.rpc_numeracion_documental(text, jsonb, uuid) TO authenticated;
+
+-- H1: Restringir ejecución directa y USAGE en el esquema interno fin006_privado
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA fin006_privado FROM PUBLIC, anon, authenticated;
+REVOKE USAGE ON SCHEMA fin006_privado FROM PUBLIC, anon, authenticated;
+ALTER DEFAULT PRIVILEGES IN SCHEMA fin006_privado REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC, anon, authenticated;
 
 NOTIFY pgrst, 'reload schema';
 COMMIT;

@@ -115,24 +115,35 @@ def main():
         ok("R1-02", "Idempotencia estricta de preparar_series_2027_adenda01.sql",
            f"2.ª ejecución NO-OP: series={s2['series_cnt']}, eventos={s2['eventos_cnt']}, revision={s2['revision']}, habilitado=false")
 
-        # R1-03 — Rechazo bloqueante cuando FIN-006=true (sin escrituras)
-        soc26 = num_rpc(ADMIN, "guardar_serie", ejercicio=2026, serie="SOC", alcance="SOCIO",
-                        prefijo="S26", separador="-", incluir_ejercicio=False, ancho_correlativo=4,
-                        correlativo_inicial=1, vigencia_desde="2026-01-01", vigencia_hasta="2026-12-31",
-                        motivo="Cobertura SOCIO 2026")
-        inq26 = num_rpc(ADMIN, "guardar_serie", ejercicio=2026, serie="INQ", alcance="INQUILINO",
-                        prefijo="I26", separador="-", incluir_ejercicio=False, ancho_correlativo=4,
-                        correlativo_inicial=1, vigencia_desde="2026-01-01", vigencia_hasta="2026-12-31",
-                        motivo="Cobertura INQUILINO 2026")
-        num_rpc(ADMIN, "cambiar_estado_serie", id=soc26["id"], estado="ACTIVA", motivo="Activar S26")
-        num_rpc(ADMIN, "cambiar_estado_serie", id=inq26["id"], estado="ACTIVA", motivo="Activar I26")
-        num_rpc(ADMIN, "toggle_control", habilitado=True, regla_ejercicio="FECHA_PAGO", motivo="Test R1-03")
+        # R1-03 — Rechazo bloqueante cuando FIN-006=true (sin escrituras) — reloj lab 2027-01-01 (H3)
+        sql("""
+          CREATE OR REPLACE FUNCTION fin006_privado.fecha_actual_lima()
+          RETURNS date LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+            SELECT DATE '2027-01-01';
+          $$;
+          REVOKE ALL ON FUNCTION fin006_privado.fecha_actual_lima() FROM PUBLIC, anon, authenticated;
+          DO $$
+          DECLARE v_def text;
+          BEGIN
+            SELECT pg_get_functiondef(
+              'public.rpc_procesar_pago(bigint,bigint,bigint,numeric,text,text,text,uuid,jsonb,numeric,timestamp with time zone,uuid,numeric,boolean)'::regprocedure
+            ) INTO v_def;
+            v_def := replace(
+              v_def,
+              'p_socio_id, p_inquilino_id, v_ids_vistos, v_fecha_eff, clock_timestamp()',
+              'p_socio_id, p_inquilino_id, v_ids_vistos, v_fecha_eff, ''2027-01-02 09:00:00-05''::timestamptz'
+            );
+            EXECUTE v_def;
+          END $$;
+        """)
+        num_rpc(ADMIN, "toggle_control", habilitado=True, regla_ejercicio="FECHA_EMISION_SERVIDOR", motivo="Test R1-03")
         s_before = snap_fin006()
         r_on = sql(with_admin_jwt(PREP_SQL), check=False)
         s_after = snap_fin006()
         assert r_on.returncode != 0 and "habilitado debe ser false" in r_on.stderr.decode("utf-8")
         assert s_before == s_after
-        num_rpc(ADMIN, "toggle_control", habilitado=False, regla_ejercicio="FECHA_PAGO", motivo="Restaurar false")
+        num_rpc(ADMIN, "toggle_control", habilitado=False, regla_ejercicio="FECHA_EMISION_SERVIDOR", motivo="Restaurar false")
+        sql("UPDATE fin006_privado.control SET primera_activacion_at = NULL;")
         ok("R1-03", "Rechazo bloqueante con FIN-006=true sin escrituras", "ERRCODE 22023 y estado idéntico")
 
         # R1-04 — Rechazos por configuraciones incompatibles y FIN-005=true
@@ -174,8 +185,8 @@ def main():
         h05_out = sql(H05_SQL, check=True).stdout.decode("utf-8")
         assert "COINCIDENTE" in h05_out and "DESFASE_UTC_MEDIANOCHE_LIMA" in h05_out and "PAGO_RETROFECHADO_CORTO" in h05_out
 
-        # H-06 multi-rol autenticado
-        num_rpc(ADMIN, "toggle_control", habilitado=True, regla_ejercicio="FECHA_PAGO", motivo="H-06 aislado")
+        # H-06 multi-rol autenticado (regla única FECHA_EMISION_SERVIDOR con fecha lab 2027-01-01)
+        num_rpc(ADMIN, "toggle_control", habilitado=True, regla_ejercicio="FECHA_EMISION_SERVIDOR", motivo="H-06 aislado")
         denied(C1, "SELECT public.rpc_numeracion_documental('panel');", "Acceso denegado")
         denied(ASST, "SELECT public.rpc_numeracion_documental('panel');", "Acceso denegado")
         denied(INACTIVE, "SELECT public.rpc_numeracion_documental('panel');", "Acceso denegado")

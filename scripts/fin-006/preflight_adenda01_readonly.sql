@@ -36,7 +36,8 @@ SELECT
 UNION ALL
 SELECT
   'FIN-006' AS modulo,
-  (SELECT concat('habilitado=', habilitado, ', regla=', regla_ejercicio, ', rev=', revision)
+  (SELECT concat('habilitado=', habilitado, ', regla=', regla_ejercicio, ', rev=', revision,
+                 ', primera_activacion_at=', coalesce(primera_activacion_at::text, 'NULL'))
    FROM fin006_privado.control WHERE singleton) AS estado;
 
 -- 4. Huellas SHA-256 de definiciones de RPC relevantes (FIN-006 + SEC-FIN-001A-R1)
@@ -95,6 +96,24 @@ FROM (VALUES
   ('public.rpc_anular_recaudacion_abono(bigint,text,timestamp with time zone)'),
   ('public.rpc_actualizar_con_motivo(text,bigint,jsonb,text)')
 ) AS fn(firma)
+UNION ALL
+SELECT
+  'FIN006_PRIV' AS tipo,
+  'fin006_privado' AS objeto,
+  concat('schema_anon_usage=', has_schema_privilege('anon', 'fin006_privado', 'USAGE'),
+         ', schema_auth_usage=', has_schema_privilege('authenticated', 'fin006_privado', 'USAGE'),
+         ', reservar_anon_exec=', has_function_privilege('anon', 'fin006_privado.reservar_correlativo_pago(bigint,bigint,bigint[],timestamp with time zone,timestamp with time zone)', 'EXECUTE'),
+         ', reservar_auth_exec=', has_function_privilege('authenticated', 'fin006_privado.reservar_correlativo_pago(bigint,bigint,bigint[],timestamp with time zone,timestamp with time zone)', 'EXECUTE')) AS estado
+UNION ALL
+SELECT
+  'PAGOS_2027_SIN_DOC' AS tipo,
+  'public.pagos' AS objeto,
+  (SELECT count(*)::text
+   FROM public.pagos p
+   LEFT JOIN fin006_privado.documentos_emitidos d ON d.pago_id = p.id
+   WHERE p.deleted_at IS NULL
+     AND (p.created_at AT TIME ZONE 'America/Lima')::date >= DATE '2027-01-01'
+     AND d.id IS NULL) AS estado
 UNION ALL
 SELECT
   'RLS_PRIV' AS tipo,

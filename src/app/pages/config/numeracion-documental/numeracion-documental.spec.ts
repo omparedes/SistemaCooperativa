@@ -160,6 +160,25 @@ describe('FIN-006 Numeración Documental', () => {
     expect(options).toContain('INQUILINO');
     expect(options).not.toContain('COMUN');
     expect(options).not.toContain('MIXTO');
+    expect(text).not.toContain('FECHA_PAGO');
+    expect(text).toContain('FECHA_EMISION_SERVIDOR');
+  });
+
+  it('muestra alerta operativa comprensible cuando está suspendida post-activación (H2)', async () => {
+    svcSpy.obtenerPanel.and.resolveTo({
+      ...PANEL_MOCK,
+      habilitado: false,
+      primera_activacion_at: '2027-01-01T08:00:00-05:00',
+      suspendida_post_activacion: true,
+    });
+    const fixture = TestBed.createComponent(NumeracionDocumentalComponent);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const text = (fixture.nativeElement as HTMLElement).textContent ?? '';
+    expect(text).toContain('SUSPENDIDA — NUEVOS COBROS BLOQUEADOS');
+    expect(text).toContain('No se permiten nuevos cobros sin número documental');
   });
 
   it('detecta series con emisiones para advertir bloqueo de correlativo', async () => {

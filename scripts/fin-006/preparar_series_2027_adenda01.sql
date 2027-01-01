@@ -22,9 +22,11 @@ SET LOCAL statement_timeout = '30s';
 DO $$
 DECLARE
   v_fin006_hab boolean;
+  v_fin006_reg text;
   v_fin0041    text;
   v_fin005_hab boolean;
   v_docs_2027  bigint;
+  v_pagos_sin_doc bigint;
   v_cnt_soc    bigint;
   v_cnt_inq    bigint;
   v_obj        record;
@@ -39,13 +41,30 @@ BEGIN
   PERFORM pg_advisory_xact_lock(hashtext('fin006_series_global'));
 
   -- 1. Aserciones bloqueantes de preflight (antes de cualquier escritura)
-  SELECT c.habilitado INTO v_fin006_hab
+  SELECT c.habilitado, c.regla_ejercicio INTO v_fin006_hab, v_fin006_reg
   FROM fin006_privado.control c
   WHERE c.singleton;
 
   IF v_fin006_hab IS DISTINCT FROM false THEN
     RAISE EXCEPTION 'ABORTADO: fin006_privado.control.habilitado debe ser false para preparar series 2027 (actual: %).',
       coalesce(v_fin006_hab::text, 'NULL') USING ERRCODE = '22023';
+  END IF;
+
+  IF v_fin006_reg IS DISTINCT FROM 'FECHA_EMISION_SERVIDOR' THEN
+    RAISE EXCEPTION 'ABORTADO: regla_ejercicio debe ser FECHA_EMISION_SERVIDOR (actual: %).',
+      coalesce(v_fin006_reg, 'NULL') USING ERRCODE = '22023';
+  END IF;
+
+  SELECT count(*) INTO v_pagos_sin_doc
+  FROM public.pagos p
+  LEFT JOIN fin006_privado.documentos_emitidos d ON d.pago_id = p.id
+  WHERE p.deleted_at IS NULL
+    AND (p.created_at AT TIME ZONE 'America/Lima')::date >= DATE '2027-01-01'
+    AND d.id IS NULL;
+
+  IF v_pagos_sin_doc > 0 THEN
+    RAISE EXCEPTION 'ABORTADO: existen % cobros vigentes de 2027 sin numeración documental. Eleve a Dirección Técnica; no renumerar automáticamente.',
+      v_pagos_sin_doc USING ERRCODE = '22023';
   END IF;
 
   SELECT c.fase INTO v_fin0041
@@ -104,6 +123,30 @@ BEGIN
     ) AS t(serie, alcance, prefijo, separador, incluir_ejercicio, ancho_correlativo, correlativo_inicial,
            vigencia_desde, vigencia_hasta, politica_rectificacion, motivo)
   LOOP
+    -- H4: Comprobar borradores NO referenciales incompatibles INCLUSO si ya existe una serie ACTIVA correcta
+    IF EXISTS (
+      SELECT 1 FROM fin006_privado.series_config sc
+      WHERE sc.ejercicio = 2027
+        AND sc.estado = 'BORRADOR'
+        AND sc.es_propuesta_referencial = false
+        AND (sc.serie = v_obj.serie OR sc.alcance = v_obj.alcance)
+        AND NOT (
+          sc.serie = v_obj.serie
+          AND sc.alcance = v_obj.alcance
+          AND sc.prefijo = v_obj.prefijo
+          AND sc.separador = v_obj.separador
+          AND sc.incluir_ejercicio = v_obj.incluir_ejercicio
+          AND sc.ancho_correlativo = v_obj.ancho_correlativo
+          AND sc.correlativo_inicial = v_obj.correlativo_inicial
+          AND sc.vigencia_desde = v_obj.vigencia_desde
+          AND sc.vigencia_hasta IS NOT DISTINCT FROM v_obj.vigencia_hasta
+          AND sc.politica_rectificacion = v_obj.politica_rectificacion
+        )
+    ) THEN
+      RAISE EXCEPTION 'ABORTADO: existe un BORRADOR no referencial incompatible para 2027 %/%. Revise manualmente antes de preparar.',
+        v_obj.serie, v_obj.alcance USING ERRCODE = '22023';
+    END IF;
+
     SELECT sc.* INTO v_activa
     FROM fin006_privado.series_config sc
     WHERE sc.ejercicio = 2027
@@ -131,30 +174,6 @@ BEGIN
           v_activa.correlativo_inicial, v_activa.vigencia_desde, v_activa.vigencia_hasta, v_activa.politica_rectificacion
           USING ERRCODE = '22023';
       END IF;
-    END IF;
-
-    -- No existe ACTIVA: comprobar que no existan borradores NO referenciales incompatibles
-    IF EXISTS (
-      SELECT 1 FROM fin006_privado.series_config sc
-      WHERE sc.ejercicio = 2027
-        AND sc.estado = 'BORRADOR'
-        AND sc.es_propuesta_referencial = false
-        AND (sc.serie = v_obj.serie OR sc.alcance = v_obj.alcance)
-        AND NOT (
-          sc.serie = v_obj.serie
-          AND sc.alcance = v_obj.alcance
-          AND sc.prefijo = v_obj.prefijo
-          AND sc.separador = v_obj.separador
-          AND sc.incluir_ejercicio = v_obj.incluir_ejercicio
-          AND sc.ancho_correlativo = v_obj.ancho_correlativo
-          AND sc.correlativo_inicial = v_obj.correlativo_inicial
-          AND sc.vigencia_desde = v_obj.vigencia_desde
-          AND sc.vigencia_hasta IS NOT DISTINCT FROM v_obj.vigencia_hasta
-          AND sc.politica_rectificacion = v_obj.politica_rectificacion
-        )
-    ) THEN
-      RAISE EXCEPTION 'ABORTADO: existe un BORRADOR no referencial incompatible para 2027 %/%. Revise manualmente antes de preparar.',
-        v_obj.serie, v_obj.alcance USING ERRCODE = '22023';
     END IF;
 
     -- Buscar borrador exactamente compatible (si ya existe)

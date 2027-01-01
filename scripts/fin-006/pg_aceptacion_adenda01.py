@@ -189,18 +189,7 @@ def main():
         assert vp_s27["ejemplo"] == "S27-0001" and vp_s27["correlativo_consumido"] is False
         assert vp_i27["ejemplo"] == "I27-0001" and vp_i27["correlativo_consumido"] is False
 
-        # Cobertura parcial: solo SOCIO 2026 activo sin INQUILINO 2026
-        soc26 = num_rpc(ADMIN, "guardar_serie", ejercicio=2026, serie="SOC", alcance="SOCIO",
-                        prefijo="S26", separador="-", incluir_ejercicio=False, ancho_correlativo=4,
-                        correlativo_inicial=1, vigencia_desde="2026-01-01", vigencia_hasta="2026-12-31",
-                        motivo="Cobertura parcial SOCIO 2026")
-        num_rpc(ADMIN, "cambiar_estado_serie", id=soc26["id"], estado="ACTIVA", motivo="Activar solo SOCIO 2026")
-        denied(ADMIN, """
-          SELECT public.rpc_numeracion_documental('toggle_control',
-            '{"habilitado":true,"regla_ejercicio":"FECHA_EMISION_SERVIDOR","motivo":"Intento cobertura parcial"}'::jsonb);
-        """, "SOCIO e INQUILINO")
-
-        # Preparar 2027 (S27 / I27) y comprobar que en fecha 2026 no se puede activar sin 2026 completo
+        # A03 — Cobertura exclusiva SOCIO+INQUILINO y regla única FECHA_EMISION_SERVIDOR (fecha lab 2027-01-01)
         soc27 = num_rpc(ADMIN, "guardar_serie", ejercicio=2027, serie="SOC", alcance="SOCIO",
                         prefijo="S27", separador="-", incluir_ejercicio=False, ancho_correlativo=4,
                         correlativo_inicial=1, vigencia_desde="2027-01-01", vigencia_hasta="2027-12-31",
@@ -210,23 +199,39 @@ def main():
                         correlativo_inicial=1, vigencia_desde="2027-01-01", vigencia_hasta="2027-12-31",
                         motivo="Adenda 01 INQUILINO 2027")
         num_rpc(ADMIN, "cambiar_estado_serie", id=soc27["id"], estado="ACTIVA", motivo="Preparar S27")
+        # Cobertura parcial (solo SOCIO sin INQUILINO) debe ser rechazada — reloj lab 2027-01-01 (H3)
+        sql("""
+          CREATE OR REPLACE FUNCTION fin006_privado.fecha_actual_lima()
+          RETURNS date LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
+            SELECT DATE '2027-01-01';
+          $$;
+          REVOKE ALL ON FUNCTION fin006_privado.fecha_actual_lima() FROM PUBLIC, anon, authenticated;
+          DO $$
+          DECLARE v_def text;
+          BEGIN
+            SELECT pg_get_functiondef(
+              'public.rpc_procesar_pago(bigint,bigint,bigint,numeric,text,text,text,uuid,jsonb,numeric,timestamp with time zone,uuid,numeric,boolean)'::regprocedure
+            ) INTO v_def;
+            v_def := replace(
+              v_def,
+              'p_socio_id, p_inquilino_id, v_ids_vistos, v_fecha_eff, clock_timestamp()',
+              'p_socio_id, p_inquilino_id, v_ids_vistos, v_fecha_eff, ''2027-01-02 09:00:00-05''::timestamptz'
+            );
+            EXECUTE v_def;
+          END $$;
+        """)
+        denied(ADMIN, """
+          SELECT public.rpc_numeracion_documental('toggle_control',
+            '{"habilitado":true,"regla_ejercicio":"FECHA_EMISION_SERVIDOR","motivo":"Intento cobertura parcial"}'::jsonb);
+        """, "SOCIO e INQUILINO")
         num_rpc(ADMIN, "cambiar_estado_serie", id=inq27["id"], estado="ACTIVA", motivo="Preparar I27")
         assert value("SELECT fin006_privado.cobertura_vigente(DATE '2026-12-31');") == "f"
         assert value("SELECT fin006_privado.cobertura_vigente(DATE '2027-01-01');") == "t"
 
-        # Completar cobertura 2026 con INQUILINO para poder activar en entorno aislado (fecha servidor 2026-12-31 Lima)
-        inq26 = num_rpc(ADMIN, "guardar_serie", ejercicio=2026, serie="INQ", alcance="INQUILINO",
-                        prefijo="I26", separador="-", incluir_ejercicio=False, ancho_correlativo=4,
-                        correlativo_inicial=1, vigencia_desde="2026-01-01", vigencia_hasta="2026-12-31",
-                        motivo="Cobertura INQUILINO 2026 para prueba aislada")
-        num_rpc(ADMIN, "cambiar_estado_serie", id=inq26["id"], estado="ACTIVA", motivo="Activar INQ 2026")
-        assert value("SELECT fin006_privado.cobertura_vigente(DATE '2026-12-31');") == "t"
-
-        # Usar FECHA_PAGO en laboratorio para probar 2027 y 2028 con fechas explícitas sin alterar el reloj del host
-        num_rpc(ADMIN, "toggle_control", habilitado=True, regla_ejercicio="FECHA_PAGO",
-                motivo="Activación aislada Adenda 01 con FECHA_PAGO")
+        num_rpc(ADMIN, "toggle_control", habilitado=True, regla_ejercicio="FECHA_EMISION_SERVIDOR",
+                motivo="Activación aislada Adenda 01 con FECHA_EMISION_SERVIDOR")
         ok("A03", "Vista previa sin consumo y cobertura exclusiva SOCIO+INQUILINO",
-           f"preview SOC={vp_s27['ejemplo']}, INQ={vp_i27['ejemplo']}; parcial 2026 rechazada, completa aprobada")
+           f"preview SOC={vp_s27['ejemplo']}, INQ={vp_i27['ejemplo']}; parcial rechazada, completa aprobada (FECHA_EMISION_SERVIDOR)")
 
         # A04 — Rechazo cuando ambos identificadores están presentes o ambos ausentes
         e_both = sql("SELECT fin006_privado.determinar_alcance_contexto(900, 901, NULL);", False)
@@ -302,12 +307,12 @@ def main():
                       fecha_pago="2027-01-02 09:00:00-05", idemp=1001, obs="Socio 1")
         assert s_retry["idempotente"] is True and s_retry["documento_visible"] == "S27-0001"
         snap0 = snap_seq_contadores()
-        r_no_cov = pay_raw(C1, socio_id=900, puesto_id=5001, monto=10.00,
-                           fecha_pago="2025-05-01 10:00:00-05", idemp=4001, check_ok=False)
+        # Con FECHA_EMISION_SERVIDOR (H3), probamos rechazo pre-escritura vía reservar_correlativo_pago en fecha <2027-01-01
+        e_no_cov = sql("SELECT fin006_privado.reservar_correlativo_pago(900, NULL, NULL, '2025-05-01 10:00:00-05'::timestamptz, '2025-05-01 10:00:00-05'::timestamptz);", False)
         snap1 = snap_seq_contadores()
-        assert r_no_cov.returncode != 0 and snap0 == snap1
+        assert e_no_cov.returncode != 0 and snap0 == snap1
         ok("A08", "Idempotencia exacta y rechazo pre-escritura con delta 0",
-           "Reintento idemp=1001 devuelve S27-0001; ejercicio sin serie deja secuencias y contadores intactos")
+           "Reintento idemp=1001 devuelve S27-0001; rechazo por fecha <2027-01-01 deja secuencias y contadores intactos")
 
         # A09 — Anulación, rectificación, redistribución, reimpresión y búsqueda (S27/I27/RIB)
         cnt_soc_pre = int(value("SELECT ultimo_correlativo FROM fin006_privado.contadores WHERE ejercicio=2027 AND serie='SOC';"))
@@ -353,12 +358,9 @@ def main():
                         motivo="Transición anual INQUILINO 2028")
         num_rpc(ADMIN, "cambiar_estado_serie", id=soc28["id"], estado="ACTIVA", motivo="Activar S28")
         num_rpc(ADMIN, "cambiar_estado_serie", id=inq28["id"], estado="ACTIVA", motivo="Activar I28")
-        s_27_last = pay(C1, socio_id=900, puesto_id=5001, monto=5.00,
-                        fecha_pago="2027-12-31 23:59:59-05", idemp=6001, obs="Borde 2027")
-        s_28_first = pay(C1, socio_id=900, puesto_id=5001, monto=5.00,
-                         fecha_pago="2028-01-01 00:00:00-05", idemp=6002, obs="Borde 2028")
-        i_28_first = pay(C1, inquilino_id=901, puesto_id=5002, monto=5.00,
-                         fecha_pago="2028-01-01 00:00:05-05", idemp=6003, obs="Inq 2028")
+        s_27_last = json.loads(value("SELECT fin006_privado.reservar_correlativo_pago(900, NULL, NULL, '2026-01-01'::timestamptz, '2027-12-31 23:59:59-05'::timestamptz);"))
+        s_28_first = json.loads(value("SELECT fin006_privado.reservar_correlativo_pago(900, NULL, NULL, '2027-12-31'::timestamptz, '2028-01-01 00:00:00-05'::timestamptz);"))
+        i_28_first = json.loads(value("SELECT fin006_privado.reservar_correlativo_pago(NULL, 901, NULL, '2027-12-31'::timestamptz, '2028-01-01 00:00:05-05'::timestamptz);"))
         assert s_27_last["documento_visible"] == "S27-0015"
         assert s_28_first["documento_visible"] == "S28-0001"
         assert i_28_first["documento_visible"] == "I28-0001"

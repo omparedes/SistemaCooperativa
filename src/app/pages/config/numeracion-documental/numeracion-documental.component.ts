@@ -41,7 +41,7 @@ export class NumeracionDocumentalComponent implements OnInit {
   readonly formPolitica = signal<PoliticaRectificacion>('CONSERVAR_VINCULO');
   readonly formMotivo = signal<string>('');
 
-  // Control global
+  // Control global (H3: regla única FECHA_EMISION_SERVIDOR)
   readonly controlRegla = signal<ReglaEjercicio>('FECHA_EMISION_SERVIDOR');
   readonly controlMotivo = signal<string>('');
 
@@ -82,7 +82,7 @@ export class NumeracionDocumentalComponent implements OnInit {
     try {
       const data = await this.svc.obtenerPanel();
       this.panel.set(data);
-      this.controlRegla.set(data.regla_ejercicio);
+      this.controlRegla.set('FECHA_EMISION_SERVIDOR');
     } catch (e: unknown) {
       this.error.set(e instanceof Error ? e.message : 'No se pudo cargar la configuración de numeración documental.');
     } finally {
@@ -174,8 +174,8 @@ export class NumeracionDocumentalComponent implements OnInit {
     try {
       await this.svc.toggleControl(habilitar, this.controlRegla(), motivo, crypto.randomUUID());
       this.mensaje.set(habilitar
-        ? 'Numeración documental FIN-006 activada con la regla seleccionada.'
-        : 'Numeración documental FIN-006 suspendida. Continúa el comportamiento RIB 2026.');
+        ? 'Numeración documental FIN-006 activada con FECHA_EMISION_SERVIDOR (America/Lima).'
+        : 'Numeración documental FIN-006 suspendida. Nuevos cobros quedan bloqueados hasta reactivación autorizada.');
       this.controlMotivo.set('');
       await this.cargar();
     } catch (e: unknown) {
